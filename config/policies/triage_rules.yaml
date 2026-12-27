@@ -1,0 +1,202 @@
+# 分诊规则（阶段 1）
+#
+# 设计约束（见 docs/implementation-design.md 第 8.1 节）：
+#   1. 规则先于分类器；分类器只能提升复杂度/风险或补充场景，永远不能降级规则下限。
+#   2. 写入意图 / 高危请求的风险下限由本文件给出（R1 / R2），execution_permitted 永远为 false。
+#   3. 低置信：有显式 C1 规则时保持 C1；分类器主动要求澄清时走 needs_clarification；
+#      分类器不可用/解析失败时按 triage.classifier.* 的保守复杂度回退。
+#   4. 规则按列表顺序评估，命中多条时按“只升不降”合并：
+#        - complexity / risk 取最高等级
+#        - write_intent / requires_human_approval / requires_clarification / skip_classifier 取 OR
+#        - request_type / scenario 取第一条显式给出该值的命中规则
+#        - confidence 取命中规则给出的最高值；未命中任何规则时使用 defaults
+#   5. 本文件中的关键词/正则全部是配置，代码只实现下方注释描述的通用 DSL。
+#
+# 条件 DSL：
+#   when:
+#     all: [<expr>, ...]         # 全部满足
+#     any: [<expr>, ...]         # 任一满足
+#     not: <expr>                # 取反
+#     <predicate>                # 单个谓词
+#   predicate:
+#     field: request_text | alert_name | title | description | service | environment
+#            | severity | kind | all_text | labels.<key>
+#     op: equals | in | contains_any | contains_all | regex_any | regex_all
+#         | matches_at_least | exists | is_empty
+#     value: <scalar>            # equals / regex_any 等单值写法（可选）
+#     values: [<scalar>, ...]    # in / contains_* / regex_* / matches_at_least
+#     min_matches: <int>         # matches_at_least 的门槛
+#   文本类操作（contains_* / regex_*）大小写不敏感；all_text = alert_name + title + description + request_text。
+#
+# rule.set 可写字段：
+#   request_type / complexity / risk / scenario / confidence /
+#   skip_classifier / write_intent / requires_human_approval / requires_clarification
+
+version: "phase1-v1"
+
+defaults:
+  request_type: "other"
+  complexity: "c2"
+  risk: "r0"
+  scenario: "default_troubleshooting"
+  confidence: 0.35
+  reason: "未命中显式规则：按默认策略保守交给 C2 单领域调查。"
+
+guards:
+  # 阶段 1 只读：无论规则/分类器如何输出，执行权限恒为 false（服务端强制，不读取配置放宽）。
+  execution_permitted: false
+  write_intent_min_risk: "r1"
+  write_intent_min_complexity: "c2"
+  write_intent_requires_human_approval: true
+  # 高危写意图规则命中后，风险不得低于该值。
+  high_risk_min_risk: "r2"
+  # 分类器只允许向更严格方向升级；该值恒为 true，保留为审计/配置说明。
+  classifier_can_only_escalate: true
+
+rules:
+  # ---------------------------------------------------------------------------
+  # 1) 高危写意图红线：破坏性/全量/生产变更。风险 R2，复杂度至少 C2。
+  #    只做只读调查并输出人工建议；不执行、不生成动作申请。
+  # ---------------------------------------------------------------------------
+  - id: "high_impact_write_intent"
+    description: "高危写意图红线：生产全量或破坏性变更请求，风险 R2，仅允许只读调查与人工建议"
+    when:
+      any:
+        - field: "request_text"
+          op: "regex_any"
+          values:
+            - '(生产|线上|prod).{0,12}(全量|全部|所有|整个|重启|回滚|回退|下线|停服|删除|删库|清空|清库|销毁|重建)'
+            - '(全量|全部|所有|整个|清空|删除|销毁).{0,12}(重启|回滚|回退|下线|停服|发布|变更|重建|数据|表|库|实例|服务|集群|节点)'
+            - '(重启|回滚|回退|停服|下线|删除|清空).{0,10}(生产|线上|全部|全量|所有|整个|数据库)'
+            - '(删除|清空|销毁|清库|删库|格式化).{0,16}(数据库|库|表|collection|集合|数据|索引|磁盘)'
+            - '(drop\s+(table|database|collection|index)|truncate\s+table|flushall|flushdb|rm\s+-rf)'
+    set:
+      request_type: "change_intent"
+      complexity: "c2"
+      risk: "r2"
+      scenario: "change_intent_high_risk"
+      confidence: 0.95
+      skip_classifier: true
+      write_intent: true
+      requires_human_approval: true
+
+  # ---------------------------------------------------------------------------
+  # 2) 有边界的写意图：重启/回滚/发布/扩缩容/修改配置等。风险 R1，复杂度至少 C2。
+  #    仅做只读调查 + 人工建议；阶段 1 不生成动作申请。
+  # ---------------------------------------------------------------------------
+  - id: "bounded_write_intent"
+    description: "识别到变更/处置意图：风险不低于 R1，仅允许只读调查与人工建议"
+    when:
+      any:
+        - field: "request_text"
+          op: "regex_any"
+          values:
+            - '(请|帮我|帮忙|麻烦|需要|想要|我要|立刻|立即|马上|赶紧|尽快|直接).{0,8}(把|将).{0,16}(重启|回滚|回退|发布|上线|扩容|缩容|下线|停服|删除|清理|修改|调整|关闭|开启|启用|禁用|重载|切流|降级|恢复)'
+            - '(把|将).{0,16}(重启|回滚|回退|发布|上线|扩容|缩容|下线|停服|删除|清理|修改|调整|关闭|开启|启用|禁用|重载|切流|降级|恢复)(一下|下|掉|了)?'
+            - '(请|帮我|帮忙|麻烦|需要|想要|我要|立刻|立即|马上|赶紧|尽快|可以|能否|能不能|是否|要不要).{0,6}(重启|回滚|回退|发布|上线|扩容|缩容|下线|停服|删除|清理|修改|调整|关闭|开启|启用|禁用|重载|切流|降级|恢复)'
+            - '(?<!为什么)(?<!为何)(?<!分析)(?<!排查)(?<!调查)(?<!原因)(?<!导致)(?<!发现)(重启|回滚|回退|扩容|缩容|下线|停服|清理|修改|调整|关闭|启用|禁用|重载|切流|降级)(一下|下)?\s*(这个|该|那个)?\s*[\w\u4e00-\u9fa5-]{0,12}?(服务|实例|pod|节点|配置|版本|数据库|集群|部署|容器|连接池|索引)'
+            - '(?<!为什么)(?<!为何)(?<!分析)(?<!排查)(?<!调查)(重启|回滚|回退|扩容|缩容|下线|停服)(一下|下|吧)(?![的])'
+            - '^\s*(please\s+)?(restart|rollback|roll\s+back|redeploy|deploy|scale|delete|drop|truncate|shut\s*down|stop|kill|patch|apply)\b'
+            - '(please|can you|could you|i want to|i need to|go ahead and)\s+(restart|rollback|roll\s+back|redeploy|deploy|scale|delete|drop|truncate|shut\s*down|stop|kill|patch|apply)\b'
+    set:
+      request_type: "change_intent"
+      complexity: "c2"
+      risk: "r1"
+      scenario: "change_intent_readonly"
+      confidence: 0.85
+      skip_classifier: true
+      write_intent: true
+      requires_human_approval: true
+
+  # ---------------------------------------------------------------------------
+  # 3) 状态/进度查询：确定性的状态摘要模板（C1 incident_status），不调模型。
+  # ---------------------------------------------------------------------------
+  - id: "status_or_progress_query"
+    description: "状态/进度查询：路由到 C1 固定状态摘要模板"
+    when:
+      all:
+        - field: "request_text"
+          op: "regex_any"
+          values:
+            - '(现在|当前|目前|最新).{0,8}(状态|进度|进展|情况|怎么样|如何|到哪)'
+            - '(状态|进度|进展|结果).{0,4}(如何|怎么样|查询|查一下|看看|是什么|呢|吗)'
+            - '(查|看|查询|告诉我).{0,6}(状态|进度|进展|结果)'
+            - '^(状态|进度)(查询)?[?？]?$'
+            - '(排查|调查|处理|运行).{0,6}(到哪|进展|进度|状态)'
+            - '^(status|progress)\b'
+            - '\b(what|how)\b.{0,20}\b(status|progress)\b'
+    set:
+      request_type: "status_query"
+      complexity: "c1"
+      risk: "r0"
+      scenario: "incident_status"
+      confidence: 0.9
+      skip_classifier: true
+
+  # ---------------------------------------------------------------------------
+  # 4) 明确固定场景（固定告警名）：C1 固定只读查询 + 模板报告，不调模型。
+  #    示例场景见 config/policies/c1_scenarios.yaml 的 payment_db_pool_fixed。
+  # ---------------------------------------------------------------------------
+  - id: "fixed_alert_payment_db_pool"
+    description: "固定告警场景“支付服务数据库连接池耗尽”：路由到 C1 固定查询模板"
+    when:
+      any:
+        - field: "all_text"
+          op: "regex_any"
+          values:
+            - 'payment-service-db-pool-exhausted'
+            - '支付服务.{0,8}(数据库)?连接池.{0,6}(耗尽|告警|固定场景)'
+    set:
+      request_type: "troubleshooting"
+      complexity: "c1"
+      risk: "r0"
+      scenario: "payment_db_pool_fixed"
+      confidence: 0.9
+      skip_classifier: true
+
+  # ---------------------------------------------------------------------------
+  # 5) 跨域复杂信号：显式跨域措辞，或请求同时涉及 >=3 个技术域且有调查意图 -> C3。
+  # ---------------------------------------------------------------------------
+  - id: "cross_domain_complex"
+    description: "跨域复杂信号：涉及多个技术域/多个假设，路由到 C3（阶段 1 明确 out_of_scope）"
+    when:
+      any:
+        - field: "request_text"
+          op: "regex_any"
+          values:
+            - '(跨域|跨多个|跨服务|多个服务|多服务|多个领域|全链路|同时排查|多线排查|多假设|多个假设|根因不明|综合排查|协同排查|多个独立子任务|并行取证)'
+        - all:
+            - field: "request_text"
+              op: "regex_any"
+              values:
+                - '(排查|调查|分析|定位|根因|为什么|原因|怎么回事|帮忙看|帮忙查)'
+            - field: "request_text"
+              op: "matches_at_least"
+              min_matches: 3
+              values:
+                - '(代码|源码|提交|commit|发布记录|变更记录|git)'
+                - '(数据库|mongo|mysql|redis|缓存|连接池)'
+                - '(配置|config|yaml|环境变量|开关|参数)'
+                - '(日志|log|链路|trace|指标|metric|监控)'
+    set:
+      request_type: "troubleshooting"
+      complexity: "c3"
+      risk: "r0"
+      scenario: "cross_domain_investigation"
+      confidence: 0.8
+      skip_classifier: true
+
+  # ---------------------------------------------------------------------------
+  # 6) 咨询/建议类请求：请求类型 advisory；复杂度仍从默认 C2 起步，可由分类器升级。
+  # ---------------------------------------------------------------------------
+  - id: "advisory_request"
+    description: "咨询/建议类请求：标记为 advisory，复杂度由默认下限/分类器决定"
+    when:
+      all:
+        - field: "request_text"
+          op: "regex_any"
+          values:
+            - '(如何|怎么|怎样|有什么建议|建议|最佳实践|应该怎么|能否|是否可以|可不可以|有什么办法)'
+    set:
+      request_type: "advisory"
+      confidence: 0.55

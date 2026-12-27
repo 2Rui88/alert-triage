@@ -1,0 +1,193 @@
+app:
+  name: "Alert Triage Platform"
+  version: "0.1.0"
+  api_prefix: "/api/v1"
+  frontend_base_url: "${FRONTEND_BASE_URL:-http://localhost:5173}"
+  docs_enabled: true
+  log_level: "${APP_LOG_LEVEL:-INFO}"
+  log_json: false
+
+server:
+  host: "0.0.0.0"
+  port: 8000
+  cors_origins:
+    - "${FRONTEND_BASE_URL:-http://localhost:5173}"
+  request_id_header: "X-Request-ID"
+  max_request_body_bytes: 1048576
+
+security:
+  session_cookie_name: "alert_session"
+  session_ttl_seconds: 28800
+  session_cookie_secure: "${SESSION_COOKIE_SECURE:-false}"
+  session_cookie_samesite: "lax"
+  csrf_header_name: "X-CSRF-Token"
+  security_headers_enabled: true
+
+auth:
+  mode: "dev"
+  oidc:
+    issuer: "${OIDC_ISSUER:-}"
+    client_id: "${OIDC_CLIENT_ID:-}"
+    client_secret: "${OIDC_CLIENT_SECRET:-}"
+    redirect_uri: "${OIDC_REDIRECT_URI:-}"
+    scopes:
+      - "openid"
+      - "profile"
+      - "email"
+    subject_claim: "sub"
+    display_name_claim: "name"
+    email_claim: "email"
+    roles_claim: "groups"
+    tenant_claim: "tenant_id"
+    allowed_services_claim: "allowed_services"
+    default_tenant_id: "default"
+    jwks_cache_seconds: 300
+    clock_skew_seconds: 60
+    role_mapping_file: "policies/rbac.yaml"
+  dev_users:
+    - id: "dev-viewer"
+      display_name: "只读观察者（开发）"
+      email: "dev-viewer@example.invalid"
+      tenant_id: "default"
+      roles: ["viewer"]
+      allowed_services: null
+    - id: "dev-responder"
+      display_name: "值班开发（开发）"
+      email: "dev-responder@example.invalid"
+      tenant_id: "default"
+      roles: ["responder"]
+      allowed_services: null
+    - id: "dev-admin"
+      display_name: "平台管理员（开发）"
+      email: "dev-admin@example.invalid"
+      tenant_id: "default"
+      roles: ["admin"]
+      allowed_services: null
+
+mongo:
+  uri: "${MONGODB_URI:-mongodb://127.0.0.1:27017/alert_triage?replicaSet=rs0&directConnection=true}"
+  database: "${MONGODB_DB_NAME:-alert_triage}"
+  server_selection_timeout_ms: 3000
+  connect_timeout_ms: 3000
+
+redis:
+  url: "${REDIS_URL:-redis://127.0.0.1:6379/0}"
+  key_prefix: "alert-triage"
+  socket_timeout_seconds: 2.0
+  enabled: true
+
+model:
+  provider: "scripted"
+  model_name: "${MODEL_NAME:-development-fixture-model}"
+  base_url: "${MODEL_BASE_URL:-https://api.openai.com/v1}"
+  api_key: "${MODEL_API_KEY:-}"
+  timeout_seconds: 30
+  max_retries: 2
+  retry_backoff_seconds: 0.5
+  temperature: 0.0
+  max_tokens: 1500
+  json_response_format: true
+  prompt_version: "phase1-v1"
+  scripted_script_path: "../fixtures/model_scripts/development.yaml"
+
+tracing:
+  provider: "noop"
+  service_name: "alert-triage"
+  langfuse:
+    host: "${LANGFUSE_HOST:-}"
+    public_key: "${LANGFUSE_PUBLIC_KEY:-}"
+    secret_key: "${LANGFUSE_SECRET_KEY:-}"
+    timeout_seconds: 2.0
+    release: "phase1"
+
+tools:
+  fixture_tools_enabled: true
+  catalog_path: "policies/tool_catalog.yaml"
+  redaction_path: "policies/redaction.yaml"
+  mcp_servers_path: "mcp_servers.yaml"
+  cache:
+    key_prefix: "tool-cache"
+    stale_grace_seconds: 300
+  rate_limit:
+    fail_open_on_store_error: true
+  circuit_breaker:
+    enabled: true
+
+alerts:
+  sources_path: "alert_sources.yaml"
+  manual_source: "manual"
+  manual_alert_name: "ManualSample"
+  manual_allowed_environments:
+    - "production"
+    - "staging"
+    - "development"
+    - "test"
+  manual_allowed_severities:
+    - "critical"
+    - "high"
+    - "medium"
+    - "low"
+  incident_number_prefix: "INC"
+  initial_request_template: "请对告警「{title}」开展只读排障。服务：{service}；环境：{environment}；来源：{source}。"
+  manual_request_template: "请对人工样例「{title}」开展只读排障。服务：{service}；环境：{environment}。"
+
+triage:
+  rules_path: "policies/triage_rules.yaml"
+  prompts_dir: "prompts"
+  classifier:
+    enabled: true
+    prompt_file: "intent_classifier_system.md"
+    max_parse_retries: 1
+    clarify_below_confidence: 0.45
+    conservative_complexity: "c2"
+    invalid_output_complexity: "c2"
+
+orchestration:
+  prompts_dir: "prompts"
+  c1_scenarios_path: "policies/c1_scenarios.yaml"
+  c2_system_prompt: "c2_system.md"
+  report_policy_path: "policies/report_policy.yaml"
+  budgets:
+    c2_max_tool_calls: 6
+    c2_max_model_calls: 10
+    c2_max_format_retries: 2
+    c2_max_repair_attempts: 2
+    c2_max_wall_seconds: 120
+    max_tool_result_chars_in_context: 2400
+    max_observations_in_context: 12
+    c1_max_tool_calls: 6
+  messages:
+    clarification: "当前请求的信息不足以安全地确定排查范围，请补充服务、影响现象或期望操作后重试。"
+    out_of_scope_c3: "该问题被分诊为跨领域复杂调查（C3）。跨域并行编排属于阶段 2 能力，本期阶段 1 只提供 C1/C2 只读排障，未执行调查。"
+    failed_run: "调查未能完成，已保留现场与运行记录。请稍后重试或联系管理员查看运行日志。"
+
+worker:
+  poll_interval_seconds: 1.0
+  lease_seconds: 45
+  heartbeat_interval_seconds: 10
+  notification_lease_seconds: 60
+  max_attempts: 3
+  retry_backoff_seconds: 5
+  notifications_batch_size: 20
+
+notifications:
+  in_app_enabled: true
+  title_template: "[{severity}] {incident_number} · {title}"
+  status_labels:
+    confirmed: "已确认"
+    highly_suspected: "高度怀疑"
+    insufficient_evidence: "证据不足"
+  status_colors:
+    confirmed: "green"
+    highly_suspected: "orange"
+    insufficient_evidence: "grey"
+  feishu:
+    enabled: false
+    webhook_url: "${FEISHU_WEBHOOK_URL:-}"
+    secret: "${FEISHU_WEBHOOK_SECRET:-}"
+    timeout_seconds: 10
+    max_attempts: 5
+    base_backoff_seconds: 2
+  link:
+    incident_path_template: "/incidents/{incident_id}"
+    summary_max_chars: 180

@@ -1,0 +1,16 @@
+version: "1.0.0"
+api_base_url: "https://open.feishu.cn/open-apis"
+app_id: "${FEISHU_APP_ID:-}"
+app_secret: "${FEISHU_APP_SECRET:-}"
+timeout_seconds: 10
+documents:
+  order_service_runbook:
+    document_id: "${FEISHU_DOC_ORDER_SERVICE_RUNBOOK_ID:-}"
+    title: "Order Service Runbook"
+  payment_service_runbook:
+    document_id: "${FEISHU_DOC_PAYMENT_SERVICE_RUNBOOK_ID:-}"
+    title: "Payment Service Runbook"
+  incident_response_guide:
+    document_id: "${FEISHU_DOC_INCIDENT_RESPONSE_GUIDE_ID:-}"
+    title: "Incident Response Guide"
+limits: {max_content_chars: 50000, max_section_chars: 12000}

@@ -1,0 +1,24 @@
+app:
+  docs_enabled: true
+  log_json: false
+
+auth:
+  mode: "dev"
+
+model:
+  provider: "scripted"
+
+tracing:
+  provider: "noop"
+
+tools:
+  fixture_tools_enabled: true
+
+notifications:
+  in_app_enabled: true
+  feishu:
+    enabled: false
+
+security:
+  session_cookie_secure: false
+

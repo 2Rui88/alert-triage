@@ -1,0 +1,57 @@
+version: "1"
+description: "默认测试脚本；专项测试可注入自己的模型 provider。"
+sequences:
+  - id: "intent-classifier-clarify-demo"
+    match: {all_prompt_contains: ["TASK: intent_classifier", "需要澄清示例"]}
+    turns:
+      - response:
+          request_type: "other"
+          complexity: "c2"
+          risk: "r0"
+          scenario: ""
+          confidence: 0.2
+          needs_clarification: true
+          write_intent: false
+          clarification_question: "请补充具体服务、影响现象、时间范围与期望操作。"
+          reasons: ["请求信息不足（测试夹具）"]
+  - id: "classifier"
+    match: {all_prompt_contains: ["TASK: intent_classifier"]}
+    turns:
+      - response: {request_type: "troubleshooting", complexity: "c2", risk: "r0", scenario: "default_troubleshooting", confidence: 0.8, needs_clarification: false, write_intent: false, clarification_question: "", reasons: ["test fixture"]}
+  - id: "c2"
+    match: {all_prompt_contains: ["TASK: c2_investigation"]}
+    turns:
+      - call: 1
+        response: {action: "call_tool", tool_name: "fixture.evidence_search", arguments: {service: "{{service}}", query: "timeout error", limit: 5}}
+      - call: 2
+        response: {action: "call_tool", tool_name: "fixture.evidence_search", arguments: {service: "{{service}}", query: "部署 变更 数据库 连接池 慢查询", limit: 5}}
+      - call: 3
+        response:
+          action: "submit_report"
+          report:
+            status: "highly_suspected"
+            summary: "测试夹具提示 {service}/{environment} 可能存在超时与连接池问题。"
+            conclusion: "依据本轮夹具证据形成高度怀疑的假设，不能视为线上已确认根因。"
+            causal_chain: [{claim: "本轮超时证据支持连接池等待假设。", evidence_ids: "{{all_evidence_ids}}"}]
+            exclusions: []
+            unconfirmed: ["缺少真实环境证据。"]
+            next_steps: ["请人工核对真实日志与变更记录。"]
+            limitations: ["测试使用模拟夹具。"]
+            evidence_ids: "{{all_evidence_ids}}"
+  - id: "c2-repair"
+    match: {all_prompt_contains: ["TASK: c2_investigation", "VALIDATION_ERRORS:"]}
+    turns:
+      - call: [4, 5, 6, 7, 8, 9, 10]
+        response:
+          action: "submit_report"
+          report:
+            status: "highly_suspected"
+            summary: "修复后的夹具报告：{service}/{environment} 的延迟线索待线上复核。"
+            conclusion: "依据本轮超时与连接池证据形成高度怀疑的假设，仍需真实线上证据确认。"
+            causal_chain:
+              - {claim: "本轮检索到的超时与连接池证据支持当前假设。", evidence_ids: "{{all_evidence_ids}}"}
+            exclusions: []
+            unconfirmed: ["缺少真实线上日志与变更证据。"]
+            next_steps: ["请人工核对最近一次发布记录与真实超时日志。"]
+            limitations: ["测试使用模拟夹具，不能确认线上根因。"]
+            evidence_ids: "{{all_evidence_ids}}"

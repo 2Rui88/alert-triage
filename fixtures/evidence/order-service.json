@@ -1,0 +1,9 @@
+[
+  {
+    "resource": "fixture://order-service/logs/errors",
+    "resource_version": "fixture-v1",
+    "title": "订单服务错误与超时",
+    "content": "冻结脱敏夹具：order-service 出现 latency、timeout、error；需用真实日志与变更记录复核。",
+    "tags": ["latency", "timeout", "error", "部署", "变更", "数据库", "慢查询"]
+  }
+]

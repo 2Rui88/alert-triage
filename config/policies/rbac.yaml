@@ -1,0 +1,139 @@
+# RBAC policy for the alert triage platform (Phase 0/1).
+#
+# This file is the single source of truth for:
+#   - local roles, their inheritance and permission sets;
+#   - the mapping from OIDC IdP claim values (default claim: "groups") to local roles;
+#   - login hardening (default roles, automation role restrictions, OIDC redirect rules).
+#
+# Permissions are always computed on the server from these role definitions. Roles,
+# tenants or allowed services sent by a browser/API client are never trusted.
+#
+# Permission vocabulary (Phase 1, read-only):
+#   incidents:read, notifications:read, notifications:mark_read,
+#   incidents:create_manual, incidents:ask, incidents:feedback,
+#   tools:invoke, tools:git:read, tools:logs:read, tools:mongo:read,
+#   tools:feishu:read, tools:fixture:read, audit:read, admin:tools:read
+
+version: 1
+
+# The role that represents internal automation/service identities. It must point to a
+# role marked `internal_only: true`; `build_automation_principal` in app/auth/rbac.py
+# uses it for webhook-triggered investigations. It is never handed out by interactive
+# login unless `oidc.allow_automation` is explicitly set to true by an operator.
+automation_role: "automation"
+
+roles:
+  viewer:
+    description: "只读观察者：查看本租户授权服务范围内的事件、报告、证据与站内通知，并可标记通知已读。"
+    inherits: []
+    permissions:
+      - incidents:read
+      - notifications:read
+      - notifications:mark_read
+
+  responder:
+    description: "值班响应人：在 viewer 基础上可创建手动事件、追问、提交反馈，并调用只读工具。"
+    inherits:
+      - viewer
+    permissions:
+      - incidents:create_manual
+      - incidents:ask
+      - incidents:feedback
+      - tools:invoke
+      - tools:git:read
+      - tools:logs:read
+      - tools:mongo:read
+      - tools:feishu:read
+      - tools:fixture:read
+
+  automation:
+    description: "内部自动化服务身份（webhook 自动调查等），不是人类账号；默认禁止经 dev/OIDC 登录获得。"
+    inherits: []
+    internal_only: true
+    permissions:
+      - incidents:read
+      - incidents:ask
+      - tools:invoke
+      - tools:git:read
+      - tools:logs:read
+      - tools:mongo:read
+      - tools:feishu:read
+      - tools:fixture:read
+
+  admin:
+    description: "平台管理员：在 responder 基础上可读取审计记录与工具管理视图；唯一可在 OIDC 下持有全服务范围的常规角色。"
+    inherits:
+      - responder
+    # `tenant_wide: true` marks roles that may hold allowed_services=null (all services in
+    # the tenant). Only admin/service identities may receive that scope.
+    tenant_wide: true
+    permissions:
+      - audit:read
+      - admin:tools:read
+
+oidc:
+  # IdP claim value -> local role(s). The claim name is settings.auth.oidc.roles_claim
+  # (default "groups"). Only values explicitly listed here are mapped; a claim value that
+  # happens to equal a local role name (e.g. "admin") is NOT accepted unless it is a key
+  # below. The shipped mapping never targets the internal `automation` role.
+  #
+  # Example IdP groups:
+  #   groups: ["alert-triage-responders", "engineering"]
+  #   -> local roles: ["responder"]
+  # You may map one claim value to several roles: "alert-triage-leads": [viewer, responder]
+  role_mapping:
+    "alert-triage-viewers": "viewer"
+    "alert-triage-responders": "responder"
+    "alert-triage-admins": "admin"
+
+  # Roles granted to an authenticated OIDC user when none of their claim values maps to
+  # a local role. Empty list = fail closed (zero permissions; the user still gets a
+  # session so the frontend can show an explicit "no access" state). If every employee
+  # should at least get read-only access, an operator may set this to ["viewer"].
+  # `tenant_wide` roles (admin) are rejected here at load time: admin is never automatic.
+  default_roles: []
+
+  # Local roles that OIDC claims are allowed to resolve to. Defaults to every role; the
+  # list is still intersected with non-internal roles unless allow_automation is true.
+  allowed_login_roles:
+    - viewer
+    - responder
+    - admin
+
+  # Emergency escape hatch for lab setups only. When false (default) the policy loader
+  # rejects role_mapping/default_roles/allowed_login_roles that reference an internal
+  # role, and dev login rejects any user holding an internal-only role. Keep false in
+  # production: automation identities must come from the internal service factory.
+  allow_automation: false
+
+  # Lifetime of the encrypted login-state cookie (state / nonce / PKCE verifier / next).
+  login_state_ttl_seconds: 600
+
+  # Outbound timeout for OIDC discovery, token, JWKS and userinfo HTTP calls (seconds).
+  http_timeout_seconds: 10.0
+
+  # Only same-site paths under these prefixes are accepted for `next` after OIDC login.
+  # Anything else (absolute URLs, `//host`, backslashes, encoded tricks, CR/LF, other
+  # prefixes) falls back to default_next_path.
+  allowed_next_prefixes:
+    - /incidents
+    - /notifications
+  default_next_path: /incidents
+
+# Example IdP token claim payload that this policy understands (claim names are
+# configured in settings.auth.oidc, not hard-coded in code):
+#
+#   {
+#     "sub": "alice@example.com",
+#     "name": "Alice Example",
+#     "email": "alice@example.com",
+#     "groups": ["alert-triage-responders"],      # -> roles_claim, mapped above
+#     "tenant_id": "tenant-a",                    # -> tenant_claim; missing -> default_tenant_id
+#     "allowed_services": ["checkout", "payments"] # -> allowed_services_claim
+#   }
+#
+# allowed_services semantics (see app/auth/oidc.py):
+#   - claim is a list of service names -> exactly those services;
+#   - claim missing or null -> [] for non-admin users (fail closed);
+#     for roles marked `tenant_wide` (admin) it means null = all services in the tenant;
+#   - admin with an explicit list is still restricted to that list.

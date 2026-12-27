@@ -1,0 +1,16 @@
+[
+  {
+    "resource": "fixture://payment-service/logs/timeout",
+    "resource_version": "fixture-v1",
+    "title": "支付服务超时与连接池等待",
+    "content": "冻结脱敏夹具：payment-service 在 production 的告警时间窗内出现 timeout、connection pool wait 与 failed request；该内容只用于本地演示。",
+    "tags": ["latency", "timeout", "error", "failed", "database", "connection", "pool", "数据库", "连接池", "超时"]
+  },
+  {
+    "resource": "fixture://payment-service/changes/deploy-20261218",
+    "resource_version": "fixture-v1",
+    "title": "部署与慢查询同时出现",
+    "content": "冻结脱敏夹具：部署变更后出现数据库慢查询、连接池等待与延迟上升。不能据此确认真实生产根因。",
+    "tags": ["部署", "变更", "数据库", "连接池", "慢查询", "latency", "timeout"]
+  }
+]

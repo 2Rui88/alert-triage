@@ -1,0 +1,62 @@
+app:
+  docs_enabled: false
+  log_json: true
+  frontend_base_url: "${FRONTEND_BASE_URL}"
+
+server:
+  cors_origins:
+    - "${FRONTEND_BASE_URL}"
+
+auth:
+  mode: "oidc"
+  dev_users: []
+  oidc:
+    issuer: "${OIDC_ISSUER}"
+    client_id: "${OIDC_CLIENT_ID}"
+    client_secret: "${OIDC_CLIENT_SECRET}"
+    redirect_uri: "${OIDC_REDIRECT_URI}"
+
+mongo:
+  uri: "${MONGODB_URI}"
+  database: "${MONGODB_DB_NAME}"
+
+redis:
+  url: "${REDIS_URL}"
+
+model:
+  provider: "openai_compatible"
+  model_name: "${MODEL_NAME}"
+  base_url: "${MODEL_BASE_URL}"
+  api_key: "${MODEL_API_KEY}"
+  timeout_seconds: 30
+  max_retries: 2
+  retry_backoff_seconds: 0.5
+  temperature: 0.0
+  max_tokens: 1500
+  json_response_format: true
+  prompt_version: "phase1-v1"
+
+tracing:
+  provider: "langfuse"
+  langfuse:
+    host: "${LANGFUSE_HOST}"
+    public_key: "${LANGFUSE_PUBLIC_KEY}"
+    secret_key: "${LANGFUSE_SECRET_KEY}"
+    timeout_seconds: 2.0
+    release: "phase1"
+
+tools:
+  fixture_tools_enabled: false
+
+notifications:
+  in_app_enabled: true
+  feishu:
+    enabled: true
+    webhook_url: "${FEISHU_WEBHOOK_URL}"
+    secret: "${FEISHU_WEBHOOK_SECRET}"
+    timeout_seconds: 10
+    max_attempts: 5
+    base_backoff_seconds: 2
+
+security:
+  session_cookie_secure: "${SESSION_COOKIE_SECURE:-true}"

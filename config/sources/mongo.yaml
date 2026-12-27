@@ -1,0 +1,21 @@
+version: "1.0.0"
+uri: "${MONGO_READONLY_URI:-}"
+server_selection_timeout_ms: 3000
+max_time_ms: 5000
+datasets:
+  order-service:
+    production:
+      database: "orders_readonly"
+      collections:
+        connection_stats: ["service", "environment", "timestamp", "active", "waiting", "max_connections"]
+  payment-service:
+    production:
+      database: "payments_readonly"
+      collections:
+        connection_stats: ["service", "environment", "timestamp", "active", "waiting", "max_connections"]
+  checkout-service:
+    production:
+      database: "checkout_readonly"
+      collections:
+        connection_stats: ["service", "environment", "timestamp", "active", "waiting", "max_connections"]
+limits: {default: 20, maximum: 50, max_filter_depth: 8, max_filter_keys: 30, max_string_chars: 300}

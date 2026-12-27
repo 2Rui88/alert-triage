@@ -1,0 +1,49 @@
+# Read-only GitHub/enterprise Git repository source for the built-in git MCP server.
+#
+# Every service maps to exactly one fixed repository path and one fixed ref. Tool
+# arguments can never choose a repository, a ref, a git subcommand or an arbitrary
+# path: only relative paths under `path_prefixes` are readable.
+#
+# Paths default to a deployment-managed checkout; override with the GIT_* env vars.
+# The repository itself must be treated as a read-only checkout (no working-tree writes).
+version: "1.0.0"
+git_binary: "git"
+
+repositories:
+  order-service:
+    description: "Order service application repository (fixed read-only snapshot)"
+    path: "${GIT_ORDER_SERVICE_PATH:-/var/lib/alert-triage/repos/order-service}"
+    ref: "${GIT_ORDER_SERVICE_REF:-main}"
+    path_prefixes:
+      - "src/"
+      - "config/"
+      - "deploy/"
+  payment-service:
+    description: "Payment service application repository (fixed read-only snapshot)"
+    path: "${GIT_PAYMENT_SERVICE_PATH:-/var/lib/alert-triage/repos/payment-service}"
+    ref: "${GIT_PAYMENT_SERVICE_REF:-main}"
+    path_prefixes:
+      - "src/"
+      - "config/"
+      - "deploy/"
+  checkout-service:
+    description: "Checkout service application repository (fixed read-only snapshot)"
+    path: "${GIT_CHECKOUT_SERVICE_PATH:-/var/lib/alert-triage/repos/checkout-service}"
+    ref: "${GIT_CHECKOUT_SERVICE_REF:-main}"
+    path_prefixes:
+      - "src/"
+      - "config/"
+      - "deploy/"
+
+limits:
+  search_default: 20
+  search_max: 50
+  log_default: 20
+  log_max: 50
+  read_default_lines: 80
+  read_max_lines: 200
+  max_line_chars: 400
+  max_query_chars: 200
+  max_file_bytes: 262144
+  max_command_output_bytes: 2097152
+  command_timeout_seconds: 10

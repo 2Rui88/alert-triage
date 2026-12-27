@@ -1,0 +1,3 @@
+version: "1.0.0"
+directory: "../fixtures/evidence"
+limits: {default: 5, maximum: 20, max_query_chars: 300}

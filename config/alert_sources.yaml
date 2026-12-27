@@ -1,0 +1,36 @@
+# External alert intake adapters.
+#
+# Each source gets its own path segment (`POST /api/v1/webhooks/alerts/{name}`) and HMAC
+# secret. The field mapping translates a monitor's JSON payload into the canonical alert
+# shape; nested fields use dot paths such as `alerts.0.labels.alertname` (numeric segments
+# address list items). Only configured, enabled sources are accepted.
+sources:
+  - name: "order-monitor"
+    description: "订单域监控平台（生产接入时替换为真实平台字段映射与密钥）"
+    enabled: true
+    tenant_id: "default"
+    signature:
+      secret: "${ALERT_WEBHOOK_SECRET}"
+      tolerance_seconds: 300
+    allowed_environments:
+      - "production"
+      - "staging"
+      - "development"
+      - "test"
+    allowed_severities:
+      - "critical"
+      - "high"
+      - "medium"
+      - "low"
+    field_mapping:
+      source_alert_id: "id"
+      fingerprint: "fingerprint"
+      status: "status"
+      alert_name: "alert_name"
+      title: "title"
+      description: "description"
+      service: "service"
+      environment: "environment"
+      severity: "severity"
+      starts_at: "starts_at"
+      labels: "labels"

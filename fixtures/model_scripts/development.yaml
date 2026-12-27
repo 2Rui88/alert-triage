@@ -1,0 +1,136 @@
+# 开发环境脚本化模型夹具（ScriptedModelProvider）——不是真实模型
+#
+# 仅当 app.environment != production 且 model.provider == scripted 时由
+# app.infra.models.factory.build_model_provider 加载。它按脚本返回固定响应，用于本地/CI
+# 演示 C2 只读工具循环与报告校验；不得在 production 使用，也不得把夹具证据当作线上实证。
+#
+# 脚本匹配语义（见 app/infra/models/scripted.py）：
+#   sequences 按顺序尝试；一个 sequence 命中需同时满足：
+#     - match.run_id：可选，精确值或逗号分隔的 glob（缺省 *）；run_id 来自请求 metadata.run_id
+#     - match.all_prompt_contains：所有片段都出现在（system+user）消息文本中
+#     - match.any_prompt_contains：任一或全部片段出现
+#     - 该 sequence 的某个 turn.call 等于本 run 的模型调用序号（1 起；省略 call 表示任意次）
+#   turns[].response 可为对象或字符串；对象中可使用占位符（由请求 metadata 提供）：
+#     {{service}} {{environment}} {{run_id}} {{last_evidence_id}} {{all_evidence_ids}}
+#   其中 {{all_evidence_ids}} 独占一个字符串值时替换为字符串列表；{{last_evidence_id}} 为最近
+#   一条证据 ID（无证据时为空字符串，报告校验会因此打回并进入修复/兜底）。
+
+version: "1"
+description: "开发演示脚本：分类器默认 C2；C2 做两次 fixture.evidence_search 只读查询后提交诚实报告（引用模拟证据 -> highly_suspected）。"
+
+sequences:
+  # --- 轻量分类器：默认把普通排障请求判为 C2 单领域；低置信澄清演示 -----------------
+  - id: "intent-classifier-clarify-demo"
+    description: "演示用：请求文本含“需要澄清示例”时要求澄清（needs_clarification=true）。"
+    match:
+      all_prompt_contains:
+        - "TASK: intent_classifier"
+        - "需要澄清示例"
+    turns:
+      - response:
+          request_type: "other"
+          complexity: "c2"
+          risk: "r0"
+          scenario: ""
+          confidence: 0.2
+          needs_clarification: true
+          write_intent: false
+          clarification_question: "请补充具体服务、影响现象、时间范围与期望操作，以便安全地确定排查范围。"
+          reasons: ["请求信息不足，无法确定调查目标（开发夹具演示）"]
+
+  - id: "intent-classifier-default"
+    description: "默认分类：单领域排障请求，C2 / R0，高置信。"
+    match:
+      all_prompt_contains:
+        - "TASK: intent_classifier"
+    turns:
+      - response:
+          request_type: "troubleshooting"
+          complexity: "c2"
+          risk: "r0"
+          scenario: "default_troubleshooting"
+          confidence: 0.8
+          needs_clarification: false
+          write_intent: false
+          clarification_question: ""
+          reasons: ["单服务告警上下文清晰，默认按 C2 单领域有界调查处理（开发夹具）"]
+
+  # --- C2 修复轮：上一次 submit_report 未通过硬校验时，按提示重新提交完整报告 --------
+  - id: "c2-repair-feedback"
+    description: "收到硬校验错误反馈后重新提交修复版报告（仍保持诚实：模拟证据不声明 confirmed）。"
+    match:
+      all_prompt_contains:
+        - "TASK: c2_investigation"
+        - "VALIDATION_ERRORS:"
+    turns:
+      - call: [4, 5, 6, 7, 8, 9, 10]
+        response:
+          action: "submit_report"
+          report:
+            status: "highly_suspected"
+            summary: "修复后的报告：{service} 的延迟告警与本轮只读检索到的模拟夹具证据相关（证据 {service}，环境 {environment}）。"
+            conclusion: "依据本轮只读检索到的证据，延迟可能与部署变更或数据库慢查询有关；证据来自模拟夹具，不能作为已确认的线上根因。"
+            causal_chain:
+              - claim: "本轮只读检索取得的夹具证据显示：延迟/超时错误与数据库慢查询、部署变更线索同时出现。"
+                evidence_ids: "{{all_evidence_ids}}"
+            exclusions:
+              - candidate: "与当前检索无关的代码缺陷"
+                reason: "本轮夹具检索未返回支持代码缺陷的证据，暂不列为候选根因。"
+                evidence_ids: []
+            unconfirmed:
+              - "缺少真实线上日志与变更系统的实时证据，无法确认具体触发变更或根因。"
+            next_steps:
+              - "请人工核对最近一次发布与连接池、超时相关配置的变更记录。"
+              - "请人工查看数据库慢查询与连接数指标，必要时在真实环境重新发起调查。"
+            evidence_ids: "{{all_evidence_ids}}"
+
+  # --- C2 主循环：两次只读夹具查询 -> 提交报告 ---------------------------------------
+  - id: "c2-fixture-investigation"
+    description: "C2 开发演示循环：call 1/2 调 fixture.evidence_search（service 取自事件），call 3 提交报告并用占位符引用真实证据 ID。"
+    match:
+      any_prompt_contains:
+        - "TASK: c2_investigation"
+    turns:
+      - call: 1
+        response:
+          action: "call_tool"
+          tool_name: "fixture.evidence_search"
+          arguments:
+            service: "{{service}}"
+            query: "latency timeout error"
+            limit: 5
+          thought: "先检索与延迟、超时、错误相关的只读证据。"
+      - call: 2
+        response:
+          action: "call_tool"
+          tool_name: "fixture.evidence_search"
+          arguments:
+            service: "{{service}}"
+            query: "部署 变更 数据库 连接池 慢查询"
+            limit: 5
+          thought: "再检索部署/配置变更、数据库连接池与慢查询相关线索。"
+      - call: 3
+        response:
+          action: "submit_report"
+          report:
+            status: "highly_suspected"
+            summary: "针对 {service}（{environment}）的延迟告警，通过两次只读夹具检索取得证据；线索指向部署/配置变更与数据库慢查询，但证据为模拟夹具，结论保持高度怀疑。"
+            conclusion: "本轮只读检索到的模拟夹具证据显示，延迟/超时错误与部署变更、数据库慢查询线索同时出现；该结论高度怀疑但未确认，需以真实线上日志与变更记录复核。"
+            causal_chain:
+              - claim: "最近一次检索到的超时/错误证据与数据库慢查询、部署变更线索相关，支持“变更或慢查询导致延迟”的假设。"
+                evidence_ids: ["{{last_evidence_id}}"]
+              - claim: "两次只读检索的观察结果共同指向同一假设，本轮未检索到相反的夹具证据。"
+                evidence_ids: "{{all_evidence_ids}}"
+            exclusions:
+              - candidate: "与当前检索无关的代码缺陷"
+                reason: "本轮夹具检索未返回支持代码缺陷的证据，暂不列为候选根因。"
+                evidence_ids: []
+            unconfirmed:
+              - "缺少真实线上日志与变更系统的实时证据，无法确认具体触发变更或根因。"
+              - "夹具证据仅用于本地演示，不代表生产环境实际状态。"
+            next_steps:
+              - "请人工核对最近一次发布与连接池、超时相关配置的变更记录。"
+              - "请人工查看数据库慢查询与连接数指标，必要时在真实环境重新发起调查。"
+            limitations:
+              - "本次演示使用 simulated/fixture 夹具证据，不能作为线上已确认事实。"
+            evidence_ids: "{{all_evidence_ids}}"

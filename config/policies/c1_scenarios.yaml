@@ -1,0 +1,111 @@
+# C1 固定查询 / 固定模板场景（阶段 1）
+#
+# C1 不调用任何大模型：
+#   - kind: incident_status -> 只读事件/运行状态并渲染确定性状态摘要（不调用工具、不取本轮新证据）
+#   - kind: fixed_query     -> 按本文件 steps 顺序执行固定只读工具调用，再用 report 模板生成报告
+#
+# 安全约束：
+#   - steps[].tool 只能来自工具目录中的只读工具；不会出现写操作。
+#   - steps[].arguments 与 report 文本只允许使用占位符引用“事件字段”或“固定配置”：
+#       事件字段: tenant_id, incident_id, incident_number, title, alert_name, service,
+#                 environment, severity, incident_status, alert_state, alert_count,
+#                 is_manual, is_simulated, first_seen_at, last_seen_at,
+#                 run_id, run_kind, run_status, generated_at, scenario_id, scenario_kind
+#       状态摘要附加: latest_report_status, latest_report_id, latest_report_conclusion
+#       报告附加: evidence_count, steps_summary, ids:all, ids:<step_id>
+#     占位符形如 {service} 或 {ids:all}；不得引用 request_text / description 等自由文本。
+#   - 不匹配本文件场景时，dispatcher 不会把请求路由到 C1（会回退到 C2）。
+#
+# 低置信/失败策略：
+#   - 步骤工具不在本轮 allowed_tools（例如生产禁用夹具工具）时直接记为缺口，不调用网关。
+#   - 工具失败只记录缺口、不产生证据；无任何证据时输出确定性“证据不足”兜底报告。
+#   - 报告模板若未通过硬校验（reports/validator.py）则降级为兜底报告，不发布未校验结论。
+
+version: "phase1-v1"
+
+# 渲染固定文案（模板只从 YAML 读取，不在 Python 中硬编码）。
+rendering:
+  step_ok: "{step_id}: 取得 {count} 条证据"
+  step_empty: "{step_id}: 工具调用成功但未取得证据"
+  step_failed: "{step_id}: 未取得证据（{error_code}）"
+  step_skipped: "{step_id}: 工具 {tool} 不在本轮允许范围，未调用"
+  steps_separator: "；"
+  no_evidence_suffix: "本轮固定步骤未取得任何可用证据，无法形成有效结论。"
+
+scenarios:
+  # ---------------------------------------------------------------------------
+  # 状态/进度查询：只读快照，不调用工具、不调用模型。
+  # 报告 status 固定为 insufficient_evidence（没有本轮证据，按报告硬校验不得声称 confirmed /
+  # highly_suspected）；workflow=completed、incident=report_ready、stop_reason=status_reported。
+  # ---------------------------------------------------------------------------
+  - id: "incident_status"
+    kind: "incident_status"
+    version: "phase1-v1"
+    description: "事件状态/进度查询：确定性状态摘要，不调用工具与模型。"
+    steps: []
+    report:
+      status: "insufficient_evidence"
+      summary: >-
+        事件 {incident_number}（{service}/{environment}，严重级别 {severity}）当前状态：{incident_status}；
+        告警状态：{alert_state}，关联告警 {alert_count} 条；最近一次已发布报告状态：{latest_report_status}。
+        本次为状态/进度查询，仅汇总事件与运行状态，未开展新的根因调查。
+      conclusion: >-
+        截至 {generated_at}，事件 {incident_number} 的状态为 {incident_status}，最近一次已发布报告状态为 {latest_report_status}。
+        本报告仅陈述事件与运行状态，不给出根因判断，也未取得本轮新证据。
+      causal_chain: []
+      exclusions: []
+      unconfirmed:
+        - "本次状态摘要未取得本轮新证据，不包含根因结论。"
+      next_steps:
+        - "如需新的根因分析，请发起追问并说明希望排查的服务、现象或时间范围。"
+        - "如需查看既有诊断结论，请查阅最近一次已发布的排障报告。"
+      limitations:
+        - "本报告是事件状态摘要，不是根因结论；本轮未取新证据。"
+        - "状态查询不调用工具、不调用大模型，仅反映生成时刻已持久化的事件状态。"
+
+  # ---------------------------------------------------------------------------
+  # 固定查询示例：固定告警名 “payment-service-db-pool-exhausted” / “支付服务数据库连接池耗尽”。
+  # 固定只读步骤：真实超时日志查询（生产可用）+ 夹具证据查询（仅非生产启用；生产被网关禁用时
+  # 记为缺口，不影响真实日志证据）。所有参数均来自事件字段与固定配置。
+  # 模板结论为“高度怀疑”，不声称 confirmed；引用夹具证据时由校验器追加限制说明。
+  # ---------------------------------------------------------------------------
+  - id: "payment_db_pool_fixed"
+    kind: "fixed_query"
+    version: "phase1-v1"
+    description: "固定告警场景：支付服务数据库连接池耗尽。固定只读日志/夹具查询 + 确定性模板报告。"
+    steps:
+      - id: "payment_timeout_logs"
+        tool: "logs.search"
+        arguments:
+          service: "{service}"
+          environment: "{environment}"
+          template: "timeout_logs"
+          minutes: 15
+          limit: 50
+      - id: "fixture_pool_evidence"
+        tool: "fixture.evidence_search"
+        arguments:
+          service: "{service}"
+          query: "timeout error failed database"
+          limit: 5
+    report:
+      status: "highly_suspected"
+      summary: >-
+        固定告警场景「{alert_name}」：按预置只读查询检查 {service}/{environment} 的超时日志与数据库连接池相关证据，
+        共取得 {evidence_count} 条证据。{steps_summary}
+      conclusion: >-
+        固定查询返回的证据显示，{service} 在 {environment} 的失败请求与超时、数据库连接池耗尽信号相关。
+        该判断来自固定模板对预置只读查询结果的归纳，属于高度怀疑，仍需人工结合日志时间线核实。
+      causal_chain:
+        - claim: "固定只读查询取得的超时日志与连接池相关证据共同指向数据库连接池耗尽类故障。"
+          evidence_ids: "{ids:all}"
+      exclusions: []
+      unconfirmed:
+        - "固定模板不推断具体变更责任人，也不判断是否由某次发布触发。"
+        - "若仅有夹具/模拟证据，则不能作为线上实时事实，需以真实日志与指标复核。"
+      next_steps:
+        - "请人工核对连接池配置与最近一次发布记录，确认连接数或超时参数是否发生变化。"
+        - "请人工查看数据库侧连接数、慢查询与超时指标，确认连接池耗尽是否由上游慢查询引起。"
+      limitations:
+        - "本报告由固定查询模板生成，未调用大模型；结论为高度怀疑而非已确认根因。"
+        - "模板仅归纳预置只读查询的结果，未覆盖的候选原因不在本报告结论范围内。"

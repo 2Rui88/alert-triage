@@ -1,0 +1,28 @@
+version: "1.0.0"
+policies:
+  default:
+    classification: "internal"
+    sensitive_keys:
+      - "password"
+      - "passwd"
+      - "secret"
+      - "token"
+      - "access_token"
+      - "refresh_token"
+      - "api_key"
+      - "apikey"
+      - "authorization"
+      - "cookie"
+      - "set-cookie"
+      - "private_key"
+      - "client_secret"
+    placeholder: "[REDACTED]"
+    hash_keys: ["email", "user_id", "username", "ip", "client_ip"]
+    max_string_chars: 12000
+    text_patterns:
+      - name: "bearer_token"
+        regex: '(?i)bearer\s+[a-z0-9._~+/=-]{12,}'
+      - name: "private_key"
+        regex: '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'
+      - name: "generic_assignment"
+        regex: '(?i)(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]{4,}'

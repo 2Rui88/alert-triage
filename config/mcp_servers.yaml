@@ -1,0 +1,119 @@
+# Approved MCP server catalog for the read-only tool gateway.
+#
+# Security notes:
+# - MCP servers are launched over stdio with an explicit argv list (never a shell).
+# - Only `approved_tools` listed here can be referenced by `tool_catalog.yaml`; tools
+#   advertised by an MCP server at runtime never enter the registry automatically.
+# - `approved_tools.<remote_tool>` is the catalog tool version approved for that mapping;
+#   the registry refuses a catalog entry whose version does not match.
+# - The child process environment is an explicit allowlist: the application's other
+#   secrets (model keys, OIDC secrets, session secrets) are never inherited.
+# - `command` resolves to the current Python interpreter (`PYTHON_EXECUTABLE` is set by
+#   the settings loader) so the same venv is used for server subprocesses.
+version: "1.0.0"
+
+servers:
+  git:
+    version: "1.0.0"
+    description: "Read-only Git server: fixed repositories, fixed refs, path-prefix whitelist."
+    transport: "stdio"
+    command: "${PYTHON_EXECUTABLE}"
+    args:
+      - "-m"
+      - "app.mcp_servers.git_server"
+      - "--config"
+      - "${APP_CONFIG_DIR}/sources/git.yaml"
+    cwd: "${PROJECT_ROOT}"
+    env:
+      PYTHONPATH: "${PROJECT_ROOT}/backend"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUNBUFFERED: "1"
+      GIT_ORDER_SERVICE_PATH: "${GIT_ORDER_SERVICE_PATH:-}"
+      GIT_ORDER_SERVICE_REF: "${GIT_ORDER_SERVICE_REF:-}"
+      GIT_PAYMENT_SERVICE_PATH: "${GIT_PAYMENT_SERVICE_PATH:-}"
+      GIT_PAYMENT_SERVICE_REF: "${GIT_PAYMENT_SERVICE_REF:-}"
+      GIT_CHECKOUT_SERVICE_PATH: "${GIT_CHECKOUT_SERVICE_PATH:-}"
+      GIT_CHECKOUT_SERVICE_REF: "${GIT_CHECKOUT_SERVICE_REF:-}"
+    session_mode: "per_call"
+    startup_timeout_seconds: 8
+    call_timeout_seconds: 15
+    approved_tools:
+      search_code: "1.0.0"
+      log: "1.0.0"
+      read_file: "1.0.0"
+
+  logs:
+    version: "1.0.0"
+    description: "Read-only Loki-compatible log query server using configured query templates."
+    transport: "stdio"
+    command: "${PYTHON_EXECUTABLE}"
+    args:
+      - "-m"
+      - "app.mcp_servers.logs_server"
+      - "--config"
+      - "${APP_CONFIG_DIR}/sources/logs.yaml"
+    cwd: "${PROJECT_ROOT}"
+    env:
+      PYTHONPATH: "${PROJECT_ROOT}/backend"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUNBUFFERED: "1"
+      LOKI_URL: "${LOKI_URL:-}"
+      LOKI_TOKEN: "${LOKI_TOKEN:-}"
+      LOKI_TENANT_ID: "${LOKI_TENANT_ID:-}"
+    session_mode: "per_call"
+    startup_timeout_seconds: 8
+    call_timeout_seconds: 15
+    approved_tools:
+      search: "1.0.0"
+
+  mongo:
+    version: "1.0.0"
+    description: "Read-only MongoDB server: dedicated read-only account, whitelisted datasets/fields, safe filters."
+    transport: "stdio"
+    command: "${PYTHON_EXECUTABLE}"
+    args:
+      - "-m"
+      - "app.mcp_servers.mongo_server"
+      - "--config"
+      - "${APP_CONFIG_DIR}/sources/mongo.yaml"
+    cwd: "${PROJECT_ROOT}"
+    env:
+      PYTHONPATH: "${PROJECT_ROOT}/backend"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUNBUFFERED: "1"
+      MONGO_READONLY_URI: "${MONGO_READONLY_URI:-}"
+    session_mode: "per_call"
+    startup_timeout_seconds: 8
+    call_timeout_seconds: 15
+    approved_tools:
+      query: "1.0.0"
+
+  feishu:
+    version: "1.0.0"
+    description: "Read-only Feishu docx server: tenant_access_token + raw_content, whitelisted documents."
+    transport: "stdio"
+    command: "${PYTHON_EXECUTABLE}"
+    args:
+      - "-m"
+      - "app.mcp_servers.feishu_server"
+      - "--config"
+      - "${APP_CONFIG_DIR}/sources/feishu.yaml"
+    cwd: "${PROJECT_ROOT}"
+    env:
+      PYTHONPATH: "${PROJECT_ROOT}/backend"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUNBUFFERED: "1"
+      FEISHU_APP_ID: "${FEISHU_APP_ID:-}"
+      FEISHU_APP_SECRET: "${FEISHU_APP_SECRET:-}"
+      FEISHU_DOC_ORDER_SERVICE_RUNBOOK_ID: "${FEISHU_DOC_ORDER_SERVICE_RUNBOOK_ID:-}"
+      FEISHU_DOC_INCIDENT_RESPONSE_GUIDE_ID: "${FEISHU_DOC_INCIDENT_RESPONSE_GUIDE_ID:-}"
+      FEISHU_DOC_PAYMENT_SERVICE_RUNBOOK_ID: "${FEISHU_DOC_PAYMENT_SERVICE_RUNBOOK_ID:-}"
+    session_mode: "per_call"
+    startup_timeout_seconds: 8
+    call_timeout_seconds: 15
+    approved_tools:
+      get_document: "1.0.0"

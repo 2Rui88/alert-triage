@@ -1,0 +1,54 @@
+# Build-context hygiene for deploy/backend.Dockerfile and deploy/frontend.Dockerfile
+# (both use the repository root as build context).
+#
+# Never send local secrets, VCS data, virtualenvs or host dependency trees to
+# the Docker daemon. The images copy only the explicit paths they need, but
+# excluding the rest keeps contexts small and prevents accidental secret baking.
+
+# Secrets and local configuration — NEVER baked into images.
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+
+# Version control, editor and OS noise.
+.git
+.gitignore
+.idea
+.vscode
+.DS_Store
+Thumbs.db
+
+# Local Python environments, caches and test artifacts.
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.coverage
+**/coverage
+**/htmlcov
+**/*.egg-info
+
+# Host Node dependency trees and build output (rebuilt inside the image).
+node_modules
+frontend/node_modules
+frontend/dist
+frontend/.vite
+frontend/coverage
+
+# Not needed by either image.
+backend/tests
+docs
+scripts
+.github
+deploy/docker-compose.yml
+deploy/mongo-init.js
+README.md
+*.png
+*.log
+tmp

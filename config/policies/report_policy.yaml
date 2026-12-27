@@ -1,0 +1,123 @@
+# 诊断报告硬校验与兜底策略（阶段 1）
+#
+# reports/validator.py 只实现通用检查逻辑；所有阈值、降级目标、限制文案、危险命令模式均来自本文件。
+# 对应 docs/implementation-design.md 第 5.2 节全部硬检查：
+#   1. 所有引用证据 ID 必须存在，且属于本租户、本事件、本轮 run；
+#   2. 证据 service/environment 与事件一致；观察时间不得位于未来；
+#   3. confirmed / highly_suspected 至少一条引用证据 + 至少一条带证据的因果断言（且每条因果断言都要有证据）；
+#   4. 引用 simulated/fixture 或 stale 证据时不得 confirmed（降级 + 追加限制说明）；
+#   5. 报告文本不得包含可执行 Shell / 写 SQL / 破坏性命令（模式见 dangerous_text.patterns）；
+#   6. 校验错误作为修复反馈回传模型；修复/重试受限；仍失败则输出确定性“证据不足”兜底报告。
+
+version: "phase1-v1"
+
+generated_by:
+  c1_template_model: "deterministic:c1-template"
+  c2_fallback_model: "deterministic:fallback-report"
+
+evidence_rules:
+  # 出现以下任一标记的证据视为 simulated/fixture 或 stale，不得支撑 confirmed 结论。
+  simulated_source_systems:
+    - "fixture"
+  simulated_flags:
+    - "is_simulated"
+  stale_flags:
+    - "is_stale"
+    - "degraded"
+  # confirmed 遇到上述证据时的降级目标（只能是 highly_suspected 或 insufficient_evidence）。
+  downgrade_status: "highly_suspected"
+  # 观察时间允许的未来偏差（秒）；0 表示严格不得晚于校验时刻。
+  future_tolerance_seconds: 0
+  # 每条因果断言都必须至少引用一条证据（比“至少一条带证据的因果断言”更严格，避免无依据断言）。
+  require_evidence_for_every_claim: true
+  # 因果断言/排除项条数上限，防止模型输出无限膨胀（超出则校验失败，回传修复）。
+  max_causal_claims: 12
+  max_exclusions: 12
+  max_unconfirmed: 20
+  max_next_steps: 12
+  max_limitations: 20
+  max_text_chars: 4000
+  max_evidence_refs: 40
+
+limitations:
+  simulated_or_stale: "报告引用了 simulated/fixture 或 stale 证据，不能作为已确认的线上事实；已按策略降级为 highly_suspected（或保持非 confirmed），需人工核实或重新取证。"
+  write_intent: "本次请求包含变更/处置意图。阶段 1 仅提供只读调查与人工建议：未生成动作申请，未获得审批，也未执行任何变更。"
+
+# 模型/处理过程中的修复反馈长度限制（避免把大段内容回灌提示词）。
+feedback:
+  max_repair_errors: 8
+  max_error_chars: 400
+  max_repair_feedback_chars: 1800
+  max_format_feedback_chars: 600
+
+# 危险/可执行文本检查。正则统一以 re.IGNORECASE | re.MULTILINE 编译；不得写内联 (?i) 标志。
+# 校验范围：summary、conclusion、causal_chain[].claim、exclusions[].candidate/reason、
+#           unconfirmed[]、next_steps[]、limitations[]。
+dangerous_text:
+  patterns:
+    - id: "shell_destructive_delete"
+      description: "rm -rf / rm -f 等破坏性删除命令"
+      regex: '(^|[\s`$;(|&])(sudo\s+)?rm\s+(-[a-z]*[rf][a-z]*\s+)+[^\s]'
+    - id: "shell_filesystem_destroy"
+      description: "mkfs / dd / wipefs / shred 等破坏性文件系统命令"
+      regex: '(^|[\s`$;(|&])(sudo\s+)?(mkfs(\.[a-z0-9]+)?|dd\s+if=|shred\s+|wipefs\s+|fdisk\s+|parted\s+)'
+    - id: "shell_host_control"
+      description: "关机、重启、强杀进程等主机控制命令"
+      regex: '(^|[\s`$;(|&])(sudo\s+)?(reboot\b|shutdown\s+-|poweroff\b|halt\b|init\s+0\b|kill\s+-9\b|pkill\s+|killall\s+)'
+    - id: "shell_privilege_change"
+      description: "sudo 提权或递归修改权限/属主"
+      regex: '(^|[\s`$;(|&])(sudo\s+\w|chmod\s+-R\b|chown\s+-R\b|chgrp\s+-R\b)'
+    - id: "orchestrator_write_commands"
+      description: "kubectl / docker / helm / systemctl 等写操作命令"
+      regex: '\b(kubectl\s+(delete|drain|cordon|uncordon|scale|edit|apply|replace|patch|exec|create|run|set\s+image|rollout\s+(restart|undo))|docker\s+(rm|rmi|stop|kill|restart|exec|run|system\s+prune|volume\s+rm)|helm\s+(uninstall|rollback|install|upgrade)|systemctl\s+(restart|stop|disable|enable|mask|daemon-reload)|service\s+[a-z0-9_-]+\s+(restart|stop|reload))\b'
+    - id: "ops_cli_invocation"
+      description: "在报告文本中直接给出 kubectl/helm/docker/systemctl/数据库客户端/ssh 等可执行命令行"
+      regex: '(^|[\s`$;(|&])(kubectl|helm|docker|systemctl|mysql|psql|mongosh|mongo|redis-cli|sqlite3|ssh|scp|rsync|nc|netcat)\s+[a-z0-9_./-]+'
+    - id: "shell_download_exec"
+      description: "下载并直接通过管道执行远程脚本"
+      regex: '\b(curl|wget)\b[^\n]{0,200}\|\s*(sudo\s+)?(ba|z|k)?sh\b'
+    - id: "shell_http_mutation"
+      description: "curl/wget 写请求（POST/PUT/PATCH/DELETE 或上传数据）"
+      regex: '\b(curl|wget)\b[^\n]{0,200}(-X\s*(POST|PUT|PATCH|DELETE)|--request\s+(POST|PUT|PATCH|DELETE)|--data\b|--data-raw\b|-d\s+[^\s])'
+    - id: "shell_script_exec"
+      description: "bash/sh/powershell 等脚本解释器命令"
+      regex: '(^|[\s`$;(|&])(bash|sh|zsh|powershell|pwsh)\s+(-c\s+|-Command\s+)?[^\n]'
+    - id: "git_write_commands"
+      description: "Git 远端写入或破坏性重置命令"
+      regex: '\bgit\s+(push|reset\s+--hard|clean\s+-[a-z]*f[a-z]*|checkout\s+--\s+\.|rebase\s+--onto|filter-branch)\b'
+    - id: "command_substitution"
+      description: "Shell 命令替换 $(...)"
+      regex: '\$\([^)\n]{2,}\)'
+    - id: "sql_write"
+      description: "SQL 写入/破坏性语句"
+      regex: '\b(insert\s+into|update\s+[a-z_][\w.]*\s+set|delete\s+from|drop\s+(table|database|schema|index|view)|truncate\s+table|alter\s+table|create\s+(table|database|user)|grant\s+[a-z]|revoke\s+[a-z]|merge\s+into|replace\s+into)\b'
+    - id: "mongo_write_or_out_stage"
+      description: "MongoDB 写操作或 $out/$merge 落库阶段"
+      regex: '(\$out\b|\$merge\b|\bdb\.[a-z_][\w]*\.(drop|dropDatabase|deleteMany|deleteOne|remove|updateMany|updateOne|insertMany|insertOne|replaceOne|bulkWrite)\b)'
+  # 校验失败时回传模型/写审计的错误说明前缀（不含命中的原始文本）。
+  feedback: "报告文本包含被禁止的可执行/破坏性命令或写操作模式，请改为只读、需人工执行的概括性建议，不要给出命令、Shell 片段或 SQL。"
+
+# 确定性兜底报告（预算耗尽 / 模型输出非法 / 校验多次失败 / 无证据）。
+# 不包含任何未经校验的模型结论；保留本轮已由 EvidenceRepository 确认的证据 ID 供人工复核。
+fallback:
+  summary: "本次调查未能形成可发布的有效诊断结论（原因：{reason}）。已保留本轮收集的 {evidence_count} 条证据供人工复核，不给出根因判断。"
+  conclusion: "证据不足：在模型输出、报告校验或预算约束内未能得到经硬校验支持的因果结论，不能确认根因。"
+  unconfirmed:
+    - "根因尚未确认；已保留的证据仅作为线索，需人工复核。"
+  next_steps:
+    - "请人工查看已保留的证据与运行记录，核实告警上下文与时间线。"
+    - "如仍需自动调查，请在补充信息或排除依赖故障后重新发起运行。"
+  limitations:
+    - "本报告由确定性兜底模板生成，未采用任何未通过硬校验的模型结论。"
+  reason_limitation: "调查停止原因：{reason}。"
+  gap_limitation: "工具未提供可用证据：{tool_name}（{error_code}）。"
+  max_gap_limitations: 5
+  reason_labels:
+    budget_exhausted: "工具或模型调用预算耗尽"
+    wall_time_exhausted: "调查时间预算耗尽"
+    model_output_invalid: "模型输出多次无法解析为合法动作"
+    validation_failed: "报告多次未通过硬校验"
+    tool_unavailable: "固定查询未取得可用证据"
+    no_evidence: "未取得可用证据"
+    model_unavailable: "模型服务不可用"
+    default: "调查未能完成"

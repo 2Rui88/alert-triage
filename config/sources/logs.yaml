@@ -1,0 +1,11 @@
+version: "1.0.0"
+base_url: "${LOKI_URL:-}"
+token: "${LOKI_TOKEN:-}"
+tenant_id: "${LOKI_TENANT_ID:-}"
+timeout_seconds: 10
+verify_tls: true
+templates:
+  timeout_logs: '{service="{{service}}",environment="{{environment}}"} |~ "(?i)(timeout|timed out|deadline|connection pool)"'
+  error_logs: '{service="{{service}}",environment="{{environment}}"} |~ "(?i)(error|exception|failed|fatal)"'
+  all_logs: '{service="{{service}}",environment="{{environment}}"}'
+limits: {default: 50, maximum: 100, max_minutes: 1440, max_response_bytes: 2097152}

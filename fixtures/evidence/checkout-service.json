@@ -1,0 +1,9 @@
+[
+  {
+    "resource": "fixture://checkout-service/logs/errors",
+    "resource_version": "fixture-v1",
+    "title": "结算服务超时",
+    "content": "冻结脱敏夹具：checkout-service 出现 failed request 与 timeout，关联数据库连接池等待。",
+    "tags": ["latency", "timeout", "error", "failed", "database", "connection", "pool", "慢查询", "部署"]
+  }
+]
