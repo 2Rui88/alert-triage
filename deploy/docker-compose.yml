@@ -1,0 +1,301 @@
+# Local / demo stack for the Alert Triage Platform (phase 0-1, read-only triage).
+#
+# Scope: a reproducible single-host Compose topology for local development,
+# demos and smoke checks. It is NOT a production HA deployment:
+#   - MongoDB is a single-node replica set (rs0) WITHOUT authentication;
+#   - Redis is a single instance used for cache/rate-limit only (never
+#     authoritative data, safe to flush);
+#   - TLS is not terminated here and api-server is never published.
+# See docs/deployment.md for the production topology and gate checklist, and
+# docs/operations.md for runbooks.
+#
+# Usage (from the repository root; .env is required — copy .env.example):
+#   docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
+#   docker compose --env-file .env -f deploy/docker-compose.yml ps
+#   docker compose --env-file .env -f deploy/docker-compose.yml logs -f api-server orchestrator-worker
+#   docker compose --env-file .env -f deploy/docker-compose.yml down      # keep volumes
+#   docker compose --env-file .env -f deploy/docker-compose.yml down -v   # also delete data
+#
+# Published ports: frontend (127.0.0.1:${FRONTEND_HTTP_PORT:-8080}) and the
+# loopback-only MongoDB/Redis ports used by host-run development. api-server,
+# orchestrator-worker, migrate and redis are otherwise internal to the
+# `backend` network. Only the frontend is a browser entrypoint; it proxies
+# /api/ and /health/ to api-server:8000.
+#
+# Stage 0-1 has NO dependency on Milvus or Langfuse. They are deliberately
+# absent (see the reserved note at the bottom), so they can never block
+# api-server / orchestrator-worker startup. Production tracing requires a
+# Langfuse instance configured out-of-band (see docs/deployment.md).
+
+name: alert-triage
+
+x-backend-build: &backend-build
+  context: ..
+  dockerfile: deploy/backend.Dockerfile
+
+x-frontend-build: &frontend-build
+  context: ..
+  dockerfile: deploy/frontend.Dockerfile
+
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Environment shared by every backend role (migrate, api-server, worker).
+# Variables come from ../.env via env_file (never baked into images). The
+# entries below override host-oriented .env values so containers use Compose
+# DNS names instead of 127.0.0.1:
+#   - MONGODB_URI / REDIS_URL point at the `mongo` / `redis` services;
+#   - APP_CONFIG_DIR is the absolute in-image path (project root -> /app);
+#   - FRONTEND_BASE_URL is the browser-visible origin, i.e. the published
+#     frontend port, not the Vite dev server on :5173 from .env.example.
+x-backend-environment: &backend-environment
+  APP_ENV: ${APP_ENV:-development}
+  APP_CONFIG_DIR: /app/config
+  MONGODB_URI: "mongodb://mongo:27017/alert_triage?replicaSet=rs0"
+  REDIS_URL: "redis://redis:6379/0"
+  FRONTEND_BASE_URL: ${FRONTEND_BASE_URL_COMPOSE:-http://localhost:8080}
+
+services:
+  # ---------------------------------------------------------------------------
+  # Data services
+  # ---------------------------------------------------------------------------
+
+  # Single-node replica set for local use. It is initialised idempotently by
+  # the one-shot `mongo-init` service below. The named volume `mongo-data`
+  # survives `docker compose down` / container restarts; it is NOT a backup.
+  # It is intentionally unauthenticated and bound to 127.0.0.1 only.
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    environment:
+      MONGO_REPLICA_SET: "rs0"
+    ports:
+      - "127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "--quiet",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "27017",
+          "--eval",
+          "db.adminCommand('ping').ok",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks: [backend]
+    logging: *default-logging
+
+  # One-shot, idempotent replica-set bootstrap: rs.initiate (fresh volume) or
+  # skip (existing volume), then wait for PRIMARY. Runs after MongoDB accepts
+  # connections and before migrate / api-server / orchestrator-worker.
+  mongo-init:
+    image: mongo:7.0
+    restart: "no"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_REPLICA_SET: "rs0"
+      MONGO_REPLICA_MEMBER: "mongo:27017"
+      MONGO_RS_WAIT_SECONDS: "60"
+    volumes:
+      - ./mongo-init.js:/scripts/mongo-init.js:ro
+    entrypoint: ["mongosh", "--quiet", "--host", "mongo:27017", "--file", "/scripts/mongo-init.js"]
+    networks: [backend]
+    logging: *default-logging
+
+  # Cache / rate-limit / short-lived coordination ONLY. Redis is not
+  # authoritative: losing or flushing it must not change incidents, reports,
+  # evidence, audit logs, leases or checkpoints (all live in MongoDB).
+  # AOF persistence is enabled as a convenience so local dev restarts keep
+  # warm caches; the volume can be dropped at any time.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "everysec",
+        "--save",
+        "60",
+        "1",
+        "--loglevel",
+        "warning",
+      ]
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks: [backend]
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Application services (same backend image, different commands)
+  # ---------------------------------------------------------------------------
+
+  # One-shot schema/index migration: `python -m app.infra.migrate upgrade`.
+  # Idempotent; records applied versions in Mongo `schema_migrations`.
+  # api-server and orchestrator-worker only start after it exits 0.
+  migrate:
+    build: *backend-build
+    image: ${BACKEND_IMAGE:-alert-triage-backend:local}
+    restart: "no"
+    command: ["python", "-m", "app.infra.migrate", "upgrade"]
+    env_file:
+      - ../.env
+    environment: *backend-environment
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+    networks: [backend]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging: *default-logging
+
+  # FastAPI API (synchronous validation, incident/report queries, webhooks).
+  # Not published to the host: only reachable via the frontend Nginx proxy on
+  # the Compose network. For ad-hoc local API debugging use
+  # `docker compose ... exec api-server ...` or a temporary port mapping.
+  api-server:
+    build: *backend-build
+    image: ${BACKEND_IMAGE:-alert-triage-backend:local}
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment: *backend-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [backend]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      # /health/ready returns 200 when Mongo is reachable (Redis/tracing
+      # degrade only) and 503 otherwise. No curl in the slim image, so the
+      # probe uses the interpreter that is guaranteed to exist.
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 20s
+    logging: *default-logging
+
+  # Background orchestrator (C1/C2 read-only investigation, notifications).
+  # No HTTP port and no healthcheck: the worker has no HTTP server. Monitor it
+  # via logs, container state and queue/lease signals documented in
+  # docs/operations.md. Stop grace period lets an in-flight run wind down; a
+  # crashed worker's lease expires and another worker can take over.
+  orchestrator-worker:
+    build: *backend-build
+    image: ${BACKEND_IMAGE:-alert-triage-backend:local}
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.orchestrator"]
+    env_file:
+      - ../.env
+    environment: *backend-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [backend]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    stop_grace_period: 30s
+    logging: *default-logging
+
+  # Public entrypoint: Nginx serves the built SPA and proxies /api/ and
+  # /health/ to api-server:8000 (same origin). Bound to loopback by default;
+  # put a TLS-terminating ingress in front for any shared environment.
+  frontend:
+    build: *frontend-build
+    image: ${FRONTEND_IMAGE:-alert-triage-frontend:local}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_BIND_ADDR:-127.0.0.1}:${FRONTEND_HTTP_PORT:-8080}:80"
+    depends_on:
+      api-server:
+        condition: service_healthy
+    networks: [backend]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    logging: *default-logging
+
+volumes:
+  # MongoDB business data, workflow checkpoints, sessions, audit logs.
+  # Persists across container restarts and `docker compose down`; removed only
+  # by `down -v` or `docker volume rm`. Take real backups (mongodump/snapshots);
+  # the Docker volume alone is not a backup.
+  mongo-data:
+  # Redis AOF (cache / rate-limit counters). Disposable, non-authoritative.
+  redis-data:
+
+networks:
+  backend:
+    driver: bridge
+
+# ---------------------------------------------------------------------------
+# Reserved for phase 2+ — intentionally NOT defined in this file
+# ---------------------------------------------------------------------------
+# Milvus (experience vectors, phase 4) and Langfuse (tracing UI/API) are not
+# used by any phase 0-1 business path, so they are omitted rather than shipped
+# as dormant containers. No service above depends on them, and their absence
+# cannot block api-server or orchestrator-worker startup. When a later phase
+# introduces them, add them under an explicit Compose profile, for example:
+#
+#   milvus:
+#     profiles: ["stage2"]
+#     image: milvusdb/milvus:<pinned-version>
+#     # etcd + minio + persistent volumes as required by the chosen version
+#   langfuse:
+#     profiles: ["stage2"]
+#     image: langfuse/langfuse:<pinned-version>
+#     # its own Postgres/ClickHouse/Redis dependencies
+#
+# and never add them to the `depends_on` of api-server / orchestrator-worker.
+# Production requires Langfuse per the settings safety check, configured as an
+# external managed service with its credentials injected by the platform.

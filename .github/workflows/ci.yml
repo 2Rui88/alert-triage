@@ -1,0 +1,142 @@
+name: CI
+
+# Runs on every push and pull request. Stages:
+#   backend  - Python 3.12: ruff check / ruff format --check / pytest
+#   frontend - Node 22: eslint / vitest / tsc + vite production build
+#   docker   - Compose config validation + build of both runtime images
+#              (build only, never pushed; no registry credentials are used).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  backend:
+    name: Backend (ruff + pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Selects config/environments/test.yaml for tests. Tests must still build
+      # their own isolated settings/DB fakes; this is not a test-environment
+      # provisioning mechanism. Real Mongo/Redis/MCP integration tests are
+      # skipped unless TEST_MONGODB_URI / TEST_REDIS_URL etc. are provided.
+      APP_ENV: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.lock
+            requirements.lock
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir -r requirements-dev.lock
+
+      # Ruff configuration lives in the root pyproject.toml. Scope is the
+      # Python code in backend/ and scripts/ only (frontend is checked by
+      # eslint; deploy has no Python; fixtures are data; PS1 scripts are not
+      # Python).
+      - name: Ruff lint
+        run: python -m ruff check backend scripts
+
+      - name: Ruff format check
+        run: python -m ruff format --check backend scripts
+
+      # Unit/contract tests are self-contained (fakeredis/mongomock/respx).
+      # Tests marked mongo_integration / redis_integration / mcp_integration
+      # must skip cleanly when their external dependency is absent; CI does not
+      # provision real infrastructure for this job.
+      - name: Pytest
+        run: python -m pytest
+
+  frontend:
+    name: Frontend (lint + test + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Production build (tsc + vite)
+        run: npm run build
+
+  docker-build:
+    name: Docker build + compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [backend, frontend]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Compose validation needs an .env for interpolation; use the checked-in
+      # example (placeholders only, no real credentials) and discard it after.
+      - name: Validate compose file
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env -f deploy/docker-compose.yml config --quiet
+          rm -f .env
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Images are built but never pushed. Deployment/registry publishing and
+      # image vulnerability scanning are release-pipeline responsibilities
+      # (see docs/deployment.md); they are not configured in this stage.
+      - name: Build backend image (api-server / orchestrator-worker / migrate)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/backend.Dockerfile
+          push: false
+          tags: alert-triage-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build frontend image (Nginx SPA + API proxy)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/frontend.Dockerfile
+          push: false
+          tags: alert-triage-frontend:ci
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
