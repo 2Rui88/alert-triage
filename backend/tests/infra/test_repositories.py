@@ -132,7 +132,11 @@ async def test_migrations_are_idempotent_and_downgradeable(mongo_db: Any) -> Non
     assert rows and rows[0]["applied"] is True
     reverted = await downgrade_database(mongo_db, versions_dir=versions)
     assert "0001_initial_indexes" in reverted
-    assert await upgrade_database(mongo_db, versions_dir=versions) == ["0001_initial_indexes"]
+    assert "0002_blackboard_entries" in reverted
+    assert await upgrade_database(mongo_db, versions_dir=versions) == [
+        "0001_initial_indexes",
+        "0002_blackboard_entries",
+    ]
 
 
 @pytest.mark.asyncio

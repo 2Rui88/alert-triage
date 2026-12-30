@@ -55,3 +55,56 @@ sequences:
             next_steps: ["请人工核对最近一次发布记录与真实超时日志。"]
             limitations: ["测试使用模拟夹具，不能确认线上根因。"]
             evidence_ids: "{{all_evidence_ids}}"
+  - id: "c3-supervisor-plan"
+    match: {all_prompt_contains: ["TASK: c3_supervisor\n"]}
+    turns:
+      - response:
+          action: "dispatch_subtasks"
+          hypotheses: ["可能是连接池或最近配置变更引发的跨服务延迟。"]
+          subtasks:
+            - task_id: "t1"
+              role: "log_expert"
+              goal: "检索超时与错误日志线索"
+              allowed_tools: ["fixture.evidence_search"]
+              completion_criteria: "获取超时相关证据"
+            - task_id: "t2"
+              role: "change_expert"
+              goal: "检索近期变更与连接池线索"
+              allowed_tools: ["fixture.evidence_search"]
+              completion_criteria: "获取变更相关证据"
+  - id: "c3-expert"
+    match: {all_prompt_contains: ["TASK: c3_expert"]}
+    turns:
+      - call: [1, 2]
+        response: {action: "call_tool", tool_name: "fixture.evidence_search", arguments: {service: "{{service}}", query: "timeout error", limit: 5}}
+      - call: [3, 4, 5, 6, 7, 8]
+        response:
+          action: "conclude_subtask"
+          summary: "已从夹具检索到超时与变更线索。"
+          confidence: "medium"
+          evidence_ids: "{{all_evidence_ids}}"
+          open_questions: []
+  - id: "c3-supervisor-aggregate"
+    match: {all_prompt_contains: ["TASK: c3_supervisor_aggregate"]}
+    turns:
+      - response:
+          action: "submit_report"
+          report:
+            status: "highly_suspected"
+            summary: "C3 协同排障：{service}/{environment} 存在超时与变更关联线索。"
+            conclusion: "多专家并行取证均指向连接池与变更线索，但测试环境仅使用夹具证据，需人工核实。"
+            causal_chain:
+              - {claim: "并行取证收集的证据支持超时与变更关联假设。", evidence_ids: "{{all_evidence_ids}}"}
+            exclusions: []
+            unconfirmed: ["缺少真实线上实时指标与变更记录。"]
+            next_steps: ["请人工核对真实线上日志与发布记录。"]
+            limitations: ["测试使用模拟夹具。"]
+            evidence_ids: "{{all_evidence_ids}}"
+  - id: "c3-semantic-review"
+    match: {all_prompt_contains: ["TASK: semantic_review"]}
+    turns:
+      - response:
+          decision: "approve"
+          rubric_scores: {causal_validity: 4, evidence_sufficiency: 4, conflict_handling: 4, recommendation_safety: 5}
+          reasons: ["因果链与黑板证据一致，建议仅限只读核实。"]
+          feedback: ""

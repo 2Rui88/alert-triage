@@ -163,7 +163,7 @@ async def test_status_query_is_c1_without_model_or_tools(runtime: Any) -> None:
 
 
 @pytest.mark.asyncio
-async def test_c3_is_explicitly_out_of_scope_without_side_effects(runtime: Any) -> None:
+async def test_c3_collaborative_investigation_completes_with_blackboard_and_report(runtime: Any) -> None:
     incident_id, _ = await _manual(runtime, "跨域问题")
     issued = await runtime.auth.login_dev("dev-responder")
     actor = runtime.auth.principal_for_session(issued.session)
@@ -174,11 +174,16 @@ async def test_c3_is_explicitly_out_of_scope_without_side_effects(runtime: Any) 
     while await worker.poll_once():
         pass
     run = await runtime.repositories.workflow_runs.get_by_id("default", question.run_id)
-    assert run is not None and run.status == WorkflowStatus.OUT_OF_SCOPE
-    assert run.stop_reason == "out_of_scope"
-    assert run.usage.tool_calls == 0 and run.usage.model_calls == 0
-    assert await runtime.repositories.evidence.list_by_run("default", question.run_id) == []
-    assert await runtime.repositories.reports.get_by_run_id("default", question.run_id) is None
+    assert run is not None and run.status == WorkflowStatus.COMPLETED
+    assert run.handler == "c3"
+    assert run.stop_reason == "report_submitted"
+    assert run.usage.tool_calls >= 2
+    assert run.usage.model_calls >= 4
+    blackboard = await runtime.repositories.blackboard.list_by_run("default", question.run_id)
+    assert len(blackboard) >= 3
+    report = await runtime.repositories.reports.get_by_run_id("default", question.run_id)
+    assert report is not None
+    assert report.status == ReportStatus.HIGHLY_SUSPECTED
 
 
 @pytest.mark.asyncio
