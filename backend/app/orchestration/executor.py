@@ -8,6 +8,7 @@ import structlog
 
 from app.core.clock import Clock, ensure_utc
 from app.core.ids import new_id
+from app.core.redaction_hooks import RedactionHookPipeline
 from app.domain.enums import (
     ActorType,
     IncidentStatus,
@@ -22,6 +23,7 @@ from app.domain.models import (
 from app.domain.ports import (
     AlertRepository,
     AuditRepository,
+    BlackboardRepository,
     EvidenceRepository,
     IncidentRepository,
     ReportNotifierPort,
@@ -32,6 +34,7 @@ from app.domain.tooling import ToolGatewayPort
 from app.infra.models.contracts import ModelPort
 from app.orchestration.contracts import HandlerContext, HandlerResult
 from app.orchestration.dispatcher import Dispatcher, DispatchPlan
+from app.orchestration.risk_escalation import apply_risk_escalation
 from app.reports.validator import ReportValidator
 from app.settings import Settings, load_policy_config
 from app.triage.service import TriageService
@@ -60,6 +63,8 @@ class OrchestratorExecutor:
         clock: Clock,
         notifier: ReportNotifierPort | None = None,
         checkpointer: object | None = None,
+        blackboard: BlackboardRepository | None = None,
+        redaction_hooks: RedactionHookPipeline | None = None,
     ) -> None:
         self.settings = settings
         self._incidents = incidents
@@ -74,6 +79,8 @@ class OrchestratorExecutor:
         self._clock = clock
         self._notifier = notifier
         self._checkpointer = checkpointer
+        self._blackboard = blackboard
+        self._redaction_hooks = redaction_hooks
         self._triage = TriageService(settings, model=model)
         c1_config = load_policy_config(settings, settings.orchestration.c1_scenarios_path)
         self.dispatcher = Dispatcher(gateway, c1_scenarios=c1_config)
@@ -145,6 +152,8 @@ class OrchestratorExecutor:
                 clock=self._clock,
                 latest_report=latest_report,
                 checkpointer=self._checkpointer,
+                blackboard=self._blackboard,
+                redaction_hooks=self._redaction_hooks,
             )
             result = await self.dispatcher.handle(context, plan)
         return await self._finish(claimed, incident, result, worker_id=worker_id, lease_epoch=lease_epoch)
@@ -248,6 +257,32 @@ class OrchestratorExecutor:
             "lease_owner": None,
             "lease_expires_at": None,
         }
+        if result.escalated_risk is not None and run.triage is not None:
+            from app.orchestration.risk_escalation import RiskEscalationResult
+
+            escalated_triage = apply_risk_escalation(
+                run.triage,
+                RiskEscalationResult(
+                    escalated=True,
+                    effective_risk=result.escalated_risk,
+                    write_intent=result.write_intent_detected or run.triage.write_intent,
+                    requires_human_approval=True,
+                    execution_permitted=False,
+                    reasons=result.escalation_reasons,
+                ),
+            )
+            final_changes["triage"] = escalated_triage.model_dump(mode="python")
+            await self._audit_run(
+                run,
+                "run.risk_escalated",
+                "运行中检测到风险升级，已重评估策略并锁定只读边界",
+                now,
+                metadata={
+                    "previous_risk": run.triage.risk.value,
+                    "effective_risk": escalated_triage.risk.value,
+                    "reasons": result.escalation_reasons,
+                },
+            )
         updated = await self._runs.update_owned(
             run.id,
             worker_id=worker_id,

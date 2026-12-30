@@ -17,6 +17,7 @@ from app.domain.tooling import ToolCallContext
 from app.infra.models.contracts import ModelRequest
 from app.orchestration.budget import c2_budget_exhausted, c2_usage
 from app.orchestration.contracts import HandlerContext, HandlerResult
+from app.orchestration.risk_escalation import evaluate_runtime_risk
 from app.settings import resolve_config_path
 
 
@@ -112,6 +113,11 @@ class C2Handler:
         from app.domain.models import DiagnosisReport
 
         report = DiagnosisReport.model_validate(report_payload)
+        escalation = evaluate_runtime_risk(
+            incident=context.incident,
+            triage=context.triage,
+            texts=[report.summary, report.conclusion, *report.next_steps],
+        )
         return HandlerResult(
             status=(
                 WorkflowStatus.COMPLETED
@@ -122,6 +128,9 @@ class C2Handler:
             evidence_ids=list(state.get("evidence_ids", [])),
             stop_reason=str(state.get("stop_reason") or "report_submitted"),
             usage=c2_usage(dict(state)),
+            escalated_risk=escalation.effective_risk if escalation.escalated else None,
+            escalation_reasons=escalation.reasons,
+            write_intent_detected=escalation.write_intent,
         )
 
     def _build_graph(self, checkpointer: Any) -> Any:

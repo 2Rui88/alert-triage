@@ -26,7 +26,11 @@ class Dispatcher:
 
     def plan(self, complexity: Complexity, scenario: str) -> DispatchPlan:
         if complexity == Complexity.C3:
-            return DispatchPlan(handler="c3", complexity=complexity, allowed_tools=[])
+            return DispatchPlan(
+                handler="c3",
+                complexity=complexity,
+                allowed_tools=self._gateway.allowed_tool_names(Complexity.C3),
+            )
         if complexity == Complexity.C1 and self._c1.supports_scenario(scenario):
             return DispatchPlan(
                 handler="c1",
@@ -45,7 +49,7 @@ class Dispatcher:
             return await self._c1.handle(context)
         if selected.handler == "c2":
             return await C2Handler.from_context(context).handle(context)
-        return await C3Handler().handle(context)
+        return await C3Handler.from_context(context).handle(context)
 
 
 __all__ = ["DispatchPlan", "Dispatcher"]

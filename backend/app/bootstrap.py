@@ -12,6 +12,7 @@ from typing import Any
 
 from app.auth.service import AuthService, create_auth_service
 from app.core.clock import Clock, SystemClock
+from app.core.redaction_hooks import RedactionHookPipeline
 from app.domain.models import PrincipalSnapshot
 from app.incidents.alert_sources import AlertSourceRegistry
 from app.incidents.service import IncidentService
@@ -44,6 +45,7 @@ class Runtime:
     model: Any
     mcp: McpClientManager
     tracer: Any
+    redaction_hooks: RedactionHookPipeline | None = None
     checkpointer: Any = None
     _checkpointer_client: Any = None
     _owns_resources: bool = True
@@ -89,6 +91,10 @@ async def build_runtime(
     from app.infra.models.factory import build_model_provider
     from app.infra.tracing import TracedModelProvider, build_tracer
     from app.tools.cache import InMemoryCache, RedisCache
+    from app.tools.config import load_redaction_config
+    from app.tools.redaction import build_default_redaction_pipeline
+
+    redaction_hooks = build_default_redaction_pipeline(load_redaction_config(settings))
 
     selected_clock = clock or SystemClock()
     selected_mongo = mongo or MongoConnection.from_settings(settings)
@@ -142,6 +148,7 @@ async def build_runtime(
         mcp=mcp,
         cache_store=cache_store,
         clock=selected_clock,
+        redaction_hooks=redaction_hooks,
     )
     validator = ReportValidator.from_settings(settings, clock=selected_clock)
     tracer = build_tracer(settings)
@@ -172,6 +179,7 @@ async def build_runtime(
         model=selected_model,
         mcp=mcp,
         tracer=tracer,
+        redaction_hooks=redaction_hooks,
         checkpointer=checkpointer,
         _checkpointer_client=checkpointer_client,
         _owns_resources=owns_resources,
@@ -193,6 +201,8 @@ def build_executor(runtime: Runtime) -> OrchestratorExecutor:
         clock=runtime.clock,
         notifier=runtime.notifications,
         checkpointer=runtime.checkpointer,
+        blackboard=runtime.repositories.blackboard,
+        redaction_hooks=runtime.redaction_hooks,
     )
 
 

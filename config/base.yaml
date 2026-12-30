@@ -146,6 +146,10 @@ orchestration:
   prompts_dir: "prompts"
   c1_scenarios_path: "policies/c1_scenarios.yaml"
   c2_system_prompt: "c2_system.md"
+  c3_supervisor_system_prompt: "c3_supervisor_system.md"
+  c3_expert_system_prompt: "c3_expert_system.md"
+  c3_semantic_review_prompt: "c3_semantic_review_system.md"
+  c3_semantic_review_enabled: true
   report_policy_path: "policies/report_policy.yaml"
   budgets:
     c2_max_tool_calls: 6
@@ -156,6 +160,13 @@ orchestration:
     max_tool_result_chars_in_context: 2400
     max_observations_in_context: 12
     c1_max_tool_calls: 6
+    c3_max_parallel_branches: 3
+    c3_max_follow_up_rounds: 2
+    c3_expert_max_tool_calls: 4
+    c3_max_tool_calls: 15
+    c3_max_model_calls: 20
+    c3_max_repair_attempts: 2
+    c3_max_wall_seconds: 120
   messages:
     clarification: "当前请求的信息不足以安全地确定排查范围，请补充服务、影响现象或期望操作后重试。"
     out_of_scope_c3: "该问题被分诊为跨领域复杂调查（C3）。跨域并行编排属于阶段 2 能力，本期阶段 1 只提供 C1/C2 只读排障，未执行调查。"

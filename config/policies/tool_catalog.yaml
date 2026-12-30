@@ -6,7 +6,7 @@ tools:
     mode: "read_only"
     executor: {type: "mcp", server: "git", remote_tool: "search_code"}
     required_permissions: ["tools:invoke", "tools:git:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 12
     max_output_bytes: 131072
     rate_limit: {requests: 30, window_seconds: 60}
@@ -30,7 +30,7 @@ tools:
     mode: "read_only"
     executor: {type: "mcp", server: "git", remote_tool: "log"}
     required_permissions: ["tools:invoke", "tools:git:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 12
     max_output_bytes: 131072
     rate_limit: {requests: 30, window_seconds: 60}
@@ -53,7 +53,7 @@ tools:
     mode: "read_only"
     executor: {type: "mcp", server: "git", remote_tool: "read_file"}
     required_permissions: ["tools:invoke", "tools:git:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 12
     max_output_bytes: 262144
     rate_limit: {requests: 30, window_seconds: 60}
@@ -77,7 +77,7 @@ tools:
     mode: "read_only"
     executor: {type: "mcp", server: "logs", remote_tool: "search"}
     required_permissions: ["tools:invoke", "tools:logs:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 12
     max_output_bytes: 262144
     rate_limit: {requests: 40, window_seconds: 60}
@@ -102,7 +102,7 @@ tools:
     mode: "read_only"
     executor: {type: "mcp", server: "mongo", remote_tool: "query"}
     required_permissions: ["tools:invoke", "tools:mongo:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 12
     max_output_bytes: 131072
     rate_limit: {requests: 20, window_seconds: 60}
@@ -127,7 +127,7 @@ tools:
     mode: "read_only"
     executor: {type: "mcp", server: "feishu", remote_tool: "get_document"}
     required_permissions: ["tools:invoke", "tools:feishu:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 12
     max_output_bytes: 131072
     rate_limit: {requests: 20, window_seconds: 60}
@@ -149,7 +149,7 @@ tools:
     mode: "read_only"
     executor: {type: "fixture"}
     required_permissions: ["tools:invoke", "tools:fixture:read"]
-    allowed_complexities: ["c1", "c2"]
+    allowed_complexities: ["c1", "c2", "c3"]
     timeout_seconds: 2
     max_output_bytes: 131072
     rate_limit: {requests: 100, window_seconds: 60}

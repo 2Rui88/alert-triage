@@ -27,4 +27,18 @@ def c2_usage(state: dict[str, Any]) -> BudgetUsage:
     )
 
 
-__all__ = ["c2_budget_exhausted", "c2_usage"]
+def c3_budget_exhausted(state: dict[str, Any], budgets: BudgetsConfig) -> str | None:
+    if int(state.get("model_calls", 0)) >= budgets.c3_max_model_calls:
+        return "budget_exhausted"
+    if int(state.get("tool_calls", 0)) >= budgets.c3_max_tool_calls:
+        return "budget_exhausted"
+    if float(state.get("started_at", time.time())) + budgets.c3_max_wall_seconds <= time.time():
+        return "wall_time_exhausted"
+    return None
+
+
+def c3_usage(state: dict[str, Any]) -> BudgetUsage:
+    return c2_usage(state)
+
+
+__all__ = ["c2_budget_exhausted", "c2_usage", "c3_budget_exhausted", "c3_usage"]

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.clock import Clock
+from app.core.redaction_hooks import RedactionHookPipeline
+from app.domain.enums import RiskLevel
 from app.domain.models import (
     Alert,
     BudgetUsage,
@@ -16,7 +18,7 @@ from app.domain.models import (
     WorkflowRun,
     WorkflowStatus,
 )
-from app.domain.ports import EvidenceRepository
+from app.domain.ports import BlackboardRepository, EvidenceRepository
 from app.domain.tooling import ToolGatewayPort
 from app.infra.models.contracts import ModelPort
 from app.reports.validator import ReportValidator
@@ -37,6 +39,8 @@ class HandlerContext:
     clock: Clock
     latest_report: DiagnosisReport | None = None
     checkpointer: Any = None
+    blackboard: BlackboardRepository | None = None
+    redaction_hooks: RedactionHookPipeline | None = None
 
 
 class HandlerResult(DomainModel):
@@ -47,6 +51,9 @@ class HandlerResult(DomainModel):
     clarification_message: str | None = None
     error_code: str | None = None
     usage: BudgetUsage = BudgetUsage()
+    escalated_risk: RiskLevel | None = None
+    escalation_reasons: list[str] = []
+    write_intent_detected: bool = False
 
 
 __all__ = ["HandlerContext", "HandlerResult"]

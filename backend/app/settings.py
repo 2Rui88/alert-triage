@@ -287,6 +287,13 @@ class BudgetsConfig(BaseModel):
     max_tool_result_chars_in_context: int = Field(gt=0)
     max_observations_in_context: int = Field(gt=0)
     c1_max_tool_calls: int = Field(gt=0, le=30)
+    c3_max_parallel_branches: int = Field(default=3, gt=0, le=8)
+    c3_max_follow_up_rounds: int = Field(default=2, ge=0, le=6)
+    c3_expert_max_tool_calls: int = Field(default=4, gt=0, le=15)
+    c3_max_tool_calls: int = Field(default=15, gt=0, le=60)
+    c3_max_model_calls: int = Field(default=20, gt=0, le=80)
+    c3_max_repair_attempts: int = Field(default=2, ge=0, le=10)
+    c3_max_wall_seconds: int = Field(default=120, gt=0)
 
 
 class OrchestrationMessages(BaseModel):
@@ -303,6 +310,10 @@ class OrchestrationSettings(BaseModel):
     prompts_dir: str
     c1_scenarios_path: str
     c2_system_prompt: str
+    c3_supervisor_system_prompt: str = "c3_supervisor_system.md"
+    c3_expert_system_prompt: str = "c3_expert_system.md"
+    c3_semantic_review_prompt: str = "c3_semantic_review_system.md"
+    c3_semantic_review_enabled: bool = True
     report_policy_path: str
     budgets: BudgetsConfig
     messages: OrchestrationMessages
