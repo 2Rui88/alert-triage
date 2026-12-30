@@ -85,14 +85,9 @@ def project_blackboard_view(
       supervisor/conflict/validation entries so experts are not flooded by sibling details.
     """
     normalized: list[dict[str, Any]] = [
-        item.model_dump(mode="json") if isinstance(item, BlackboardEntry) else dict(item)
-        for item in entries
+        item.model_dump(mode="json") if isinstance(item, BlackboardEntry) else dict(item) for item in entries
     ]
-    superseded_ids = {
-        str(item["supersedes_id"])
-        for item in normalized
-        if item.get("supersedes_id")
-    }
+    superseded_ids = {str(item["supersedes_id"]) for item in normalized if item.get("supersedes_id")}
     projected: list[dict[str, Any]] = []
     for item in normalized:
         entry_id = str(item.get("id", ""))

@@ -229,7 +229,7 @@ async def test_c3_partial_branch_failure_and_semantic_rework(
         if request.task == "c3_expert":
             if '"task_id": "t2"' in request.user_prompt:
                 raise RuntimeError("simulated branch failure")
-            if "local_evidence_ids\": []" in request.user_prompt:
+            if 'local_evidence_ids": []' in request.user_prompt:
                 return {
                     "action": "call_tool",
                     "tool_name": "fixture.evidence_search",

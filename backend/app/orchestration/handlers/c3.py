@@ -302,12 +302,8 @@ class C3Handler:
                     },
                 )
             ]
-        remaining_total = max(
-            1, self._budgets.c3_max_tool_calls - int(state.get("tool_calls", 0))
-        )
-        per_worker_budget = max(
-            1, min(self._budgets.c3_expert_max_tool_calls, remaining_total)
-        )
+        remaining_total = max(1, self._budgets.c3_max_tool_calls - int(state.get("tool_calls", 0)))
+        per_worker_budget = max(1, min(self._budgets.c3_expert_max_tool_calls, remaining_total))
         blackboard = list(state.get("blackboard", []))
         return [
             Send(
@@ -398,9 +394,7 @@ class C3Handler:
         )
         return {**risk_updates, **result}
 
-    async def _call_supervisor(
-        self, state: C3State, *, user_prompt: str, task_name: str
-    ) -> dict[str, Any]:
+    async def _call_supervisor(self, state: C3State, *, user_prompt: str, task_name: str) -> dict[str, Any]:
         try:
             response = await self.context.model.complete(
                 ModelRequest(
@@ -534,15 +528,11 @@ class C3Handler:
         task_id = str(subtask.get("task_id", "t1"))
         role = str(subtask.get("role", "expert"))
         allowed_tools = [
-            tool
-            for tool in subtask.get("allowed_tools", [])
-            if tool in self.context.run.allowed_tools
+            tool for tool in subtask.get("allowed_tools", []) if tool in self.context.run.allowed_tools
         ] or list(self.context.run.allowed_tools)
         max_tools = int(worker_state.get("remaining_tool_budget", self._budgets.c3_expert_max_tool_calls))
 
-        blackboard_md = format_blackboard_markdown(
-            worker_state.get("blackboard", []), task_id=task_id
-        )
+        blackboard_md = format_blackboard_markdown(worker_state.get("blackboard", []), task_id=task_id)
         local_observations: list[dict[str, Any]] = []
         new_entries = []
         new_evidence_ids: list[str] = []
@@ -889,9 +879,7 @@ class C3Handler:
             evidence_ids=evidence_ids,
             gaps=gaps,
         )
-        evidence_list = await self.context.evidence.get_by_ids(
-            self.context.incident.tenant_id, evidence_ids
-        )
+        evidence_list = await self.context.evidence.get_by_ids(self.context.incident.tenant_id, evidence_ids)
         result = self.context.validator.validate(
             draft, incident=self.context.incident, run=self.context.run, evidence=evidence_list
         )

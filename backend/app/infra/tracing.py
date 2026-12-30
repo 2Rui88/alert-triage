@@ -49,9 +49,7 @@ class LangfuseTracer:
     ) -> None:
         try:
             now = datetime.now(UTC).isoformat()
-            safe_metadata = {
-                key: value for key, value in metadata.items() if key in {"task", "run_id"}
-            }
+            safe_metadata = {key: value for key, value in metadata.items() if key in {"task", "run_id"}}
             if self._redaction_hooks is not None:
                 safe_metadata = self._redaction_hooks.apply(
                     RedactionBoundary.BEFORE_TRACE_EXPORT,

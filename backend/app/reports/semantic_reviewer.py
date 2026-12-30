@@ -90,10 +90,7 @@ class ReportSemanticReviewer:
                     role="semantic_reviewer",
                 ),
             )
-        user_prompt = (
-            "TASK: semantic_review\n"
-            f"REVIEW_INPUT:\n{json.dumps(payload, ensure_ascii=False)}"
-        )
+        user_prompt = f"TASK: semantic_review\nREVIEW_INPUT:\n{json.dumps(payload, ensure_ascii=False)}"
         response = await self._model.complete(
             ModelRequest(
                 task="semantic_review",

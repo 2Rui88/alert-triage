@@ -827,9 +827,7 @@ class MongoBlackboardRepository:
         await self._entries.insert_many([_to_document(entry) for entry in entries])
         return list(entries)
 
-    async def list_by_run(
-        self, tenant_id: str, run_id: str, *, limit: int = 500
-    ) -> list[BlackboardEntry]:
+    async def list_by_run(self, tenant_id: str, run_id: str, *, limit: int = 500) -> list[BlackboardEntry]:
         documents = (
             await self._entries.find({"tenant_id": tenant_id, "run_id": run_id})
             .sort([("created_at", 1), ("_id", 1)])

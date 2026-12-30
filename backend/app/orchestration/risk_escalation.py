@@ -88,9 +88,8 @@ def evaluate_runtime_risk(
                 effective_risk = candidate
             reasons.append("运行中识别到写操作意图，禁止自动执行")
 
-    escalated = (
-        _RISK_ORDER[effective_risk] > _RISK_ORDER[triage.risk]
-        or (write_intent and not triage.write_intent)
+    escalated = _RISK_ORDER[effective_risk] > _RISK_ORDER[triage.risk] or (
+        write_intent and not triage.write_intent
     )
     requires_human_approval = triage.requires_human_approval or write_intent or effective_risk != RiskLevel.R0
     return RiskEscalationResult(
