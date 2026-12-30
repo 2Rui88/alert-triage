@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.domain.enums import (
     ActorType,
     AlertStatus,
+    BlackboardEntryType,
     Complexity,
     EvidenceClassification,
     FeedbackJudgement,
@@ -399,3 +400,20 @@ class RunView(DomainModel):
     attempt: int = 0
     usage: BudgetUsage = Field(default_factory=BudgetUsage)
     triage: TriageDecision | None = None
+
+
+class BlackboardEntry(ImmutableDomainModel):
+    """Append-only structured consultation ledger entry for multi-agent runs."""
+
+    id: str
+    tenant_id: str
+    incident_id: str
+    run_id: str
+    task_id: str | None = None
+    author_role: str
+    type: BlackboardEntryType
+    content: str = Field(max_length=1200)
+    structured_data: dict[str, Any] = Field(default_factory=dict)
+    evidence_ids: list[str] = Field(default_factory=list)
+    supersedes_id: str | None = None
+    created_at: datetime

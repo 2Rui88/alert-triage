@@ -23,6 +23,7 @@ from app.domain.models import (
     Alert,
     AlertPayload,
     AuditLog,
+    BlackboardEntry,
     DiagnosisReport,
     Evidence,
     Feedback,
@@ -812,6 +813,32 @@ class MongoSessionRepository:
         return result.deleted_count == 1
 
 
+class MongoBlackboardRepository:
+    def __init__(self, db: Any) -> None:
+        self._entries = db.blackboard_entries
+
+    async def append(self, entry: BlackboardEntry) -> BlackboardEntry:
+        await self._entries.insert_one(_to_document(entry))
+        return entry
+
+    async def append_many(self, entries: Sequence[BlackboardEntry]) -> list[BlackboardEntry]:
+        if not entries:
+            return []
+        await self._entries.insert_many([_to_document(entry) for entry in entries])
+        return list(entries)
+
+    async def list_by_run(
+        self, tenant_id: str, run_id: str, *, limit: int = 500
+    ) -> list[BlackboardEntry]:
+        documents = (
+            await self._entries.find({"tenant_id": tenant_id, "run_id": run_id})
+            .sort([("created_at", 1), ("_id", 1)])
+            .limit(limit)
+            .to_list(length=limit)
+        )
+        return [entry for doc in documents if (entry := _from_document(BlackboardEntry, doc))]
+
+
 @dataclass(slots=True)
 class RepositorySet:
     alerts: MongoAlertRepository
@@ -824,6 +851,7 @@ class RepositorySet:
     notifications: MongoNotificationRepository
     audit: MongoAuditRepository
     sessions: MongoSessionRepository
+    blackboard: MongoBlackboardRepository
 
 
 def build_repositories(db: Any) -> RepositorySet:
@@ -838,12 +866,14 @@ def build_repositories(db: Any) -> RepositorySet:
         notifications=MongoNotificationRepository(db),
         audit=MongoAuditRepository(db),
         sessions=MongoSessionRepository(db),
+        blackboard=MongoBlackboardRepository(db),
     )
 
 
 __all__ = [
     "MongoAlertRepository",
     "MongoAuditRepository",
+    "MongoBlackboardRepository",
     "MongoEvidenceRepository",
     "MongoFeedbackRepository",
     "MongoIncidentRepository",

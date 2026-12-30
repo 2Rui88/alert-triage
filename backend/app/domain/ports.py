@@ -16,6 +16,7 @@ from app.domain.models import (
     Alert,
     AlertPayload,
     AuditLog,
+    BlackboardEntry,
     DiagnosisReport,
     Evidence,
     Feedback,
@@ -251,6 +252,17 @@ class AuditRepository(Protocol):
     ) -> list[AuditLog]: ...
 
 
+class BlackboardRepository(Protocol):
+    async def append(self, entry: BlackboardEntry) -> BlackboardEntry:
+        """Append-only; implementations must not expose update/delete operations."""
+
+    async def append_many(self, entries: Sequence[BlackboardEntry]) -> list[BlackboardEntry]: ...
+
+    async def list_by_run(
+        self, tenant_id: str, run_id: str, *, limit: int = 500
+    ) -> list[BlackboardEntry]: ...
+
+
 class SessionRepository(Protocol):
     async def create(self, session: Session) -> Session: ...
 
@@ -286,6 +298,7 @@ class ReportNotifierPort(Protocol):
 __all__ = [
     "AlertRepository",
     "AuditRepository",
+    "BlackboardRepository",
     "CachePort",
     "EvidenceRepository",
     "FeedbackRepository",

@@ -126,3 +126,12 @@ class InvestigationStopReason(StrEnum):
     VALIDATION_FAILED = "validation_failed"
     TOOL_UNAVAILABLE = "tool_unavailable"
     OUT_OF_SCOPE = "out_of_scope"
+
+
+class BlackboardEntryType(StrEnum):
+    OBSERVATION = "observation"
+    HYPOTHESIS = "hypothesis"
+    OPEN_QUESTION = "open_question"
+    CONFLICT = "conflict"
+    SUBTASK_CONCLUSION = "subtask_conclusion"
+    VALIDATION_DECISION = "validation_decision"
