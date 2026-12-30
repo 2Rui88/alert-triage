@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import structlog
 
+from app.core.redaction_hooks import RedactionBoundary, RedactionContext, RedactionHookPipeline
 from app.settings import Settings
 
 logger = structlog.get_logger(__name__)
@@ -30,17 +31,33 @@ class LangfuseTracer:
 
     enabled = True
 
-    def __init__(self, settings: Settings, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        client: httpx.AsyncClient | None = None,
+        redaction_hooks: RedactionHookPipeline | None = None,
+    ) -> None:
         self._config = settings.tracing.langfuse
         self._client = client
         self._owns = client is None
         self._events: list[dict[str, Any]] = []
+        self._redaction_hooks = redaction_hooks
 
     async def trace_model_call(
         self, *, run_id: str, name: str, model: str, metadata: dict[str, Any], ok: bool = True
     ) -> None:
         try:
             now = datetime.now(UTC).isoformat()
+            safe_metadata = {
+                key: value for key, value in metadata.items() if key in {"task", "run_id"}
+            }
+            if self._redaction_hooks is not None:
+                safe_metadata = self._redaction_hooks.apply(
+                    RedactionBoundary.BEFORE_TRACE_EXPORT,
+                    safe_metadata,
+                    context=RedactionContext(boundary=RedactionBoundary.BEFORE_TRACE_EXPORT),
+                )
             self._events.append(
                 {
                     "id": f"{run_id}-{name}-{len(self._events)}",
@@ -54,9 +71,7 @@ class LangfuseTracer:
                         "endTime": now,
                         "level": "DEFAULT" if ok else "ERROR",
                         # Deliberately exclude prompts, tool content, evidence and outputs.
-                        "metadata": {
-                            key: value for key, value in metadata.items() if key in {"task", "run_id"}
-                        },
+                        "metadata": safe_metadata,
                     },
                 }
             )

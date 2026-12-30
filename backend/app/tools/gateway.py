@@ -13,6 +13,7 @@ import jsonschema
 from app.core.clock import Clock, SystemClock, ensure_utc
 from app.core.hashing import sha256_json, sha256_text
 from app.core.ids import new_id
+from app.core.redaction_hooks import RedactionBoundary, RedactionContext, RedactionHookPipeline
 from app.domain.access import service_in_scope
 from app.domain.enums import ActorType, Complexity, ToolInvocationStatus
 from app.domain.models import (
@@ -33,7 +34,7 @@ from app.tools.cache import CachedToolResult, InMemoryCache, ToolResultCache
 from app.tools.circuit import ToolCircuitBreaker
 from app.tools.mcp_client import McpClientManager
 from app.tools.rate_limit import ToolRateLimiter
-from app.tools.redaction import Redactor
+from app.tools.redaction import RuleEngineRedactionHook, build_default_redaction_pipeline
 from app.tools.registry import ToolRegistry, ToolSpec
 
 
@@ -97,6 +98,7 @@ class ToolGateway:
         cache_store: CachePort | None = None,
         clock: Clock | None = None,
         fixture_executor: FixtureEvidenceExecutor | None = None,
+        redaction_hooks: RedactionHookPipeline | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
@@ -119,6 +121,8 @@ class ToolGateway:
         from app.tools.config import load_redaction_config
 
         self._redaction_config = load_redaction_config(settings)
+        self._redaction_hooks = redaction_hooks or build_default_redaction_pipeline(self._redaction_config)
+        self._rule_hook = RuleEngineRedactionHook(self._redaction_config)
 
     def allowed_tool_names(self, complexity: Complexity) -> list[str]:
         return self.registry.allowed_tool_names(complexity)
@@ -238,8 +242,15 @@ class ToolGateway:
 
         try:
             payload = await self._invoke(context, spec)
-            redactor = Redactor(self._redaction_config, policy_name=spec.redaction)
-            payload = redactor.redact(payload)
+            redaction_ctx = RedactionContext(
+                boundary=RedactionBoundary.AFTER_TOOL_CALL,
+                policy_name=spec.redaction,
+                tenant_id=context.tenant_id,
+                source=spec.name,
+            )
+            payload = self._redaction_hooks.apply(
+                RedactionBoundary.AFTER_TOOL_CALL, payload, context=redaction_ctx
+            )
             jsonschema.Draft202012Validator(spec.output_schema).validate(payload)
             payload = self._fit_payload(payload, spec.max_output_bytes)
             jsonschema.Draft202012Validator(spec.output_schema).validate(payload)
@@ -330,7 +341,12 @@ class ToolGateway:
         is_stale: bool = False,
         degraded: bool = False,
     ) -> ToolCallOutcome:
-        redactor = Redactor(self._redaction_config, policy_name=spec.redaction)
+        redaction_ctx = RedactionContext(
+            boundary=RedactionBoundary.AFTER_TOOL_CALL,
+            policy_name=spec.redaction,
+            tenant_id=context.tenant_id,
+            source=spec.name,
+        )
         observed = observed_at or (cached.observed_at if cached else now)
         invocation_id = new_id("tinv")
         evidence_id = new_id("evd")
@@ -352,12 +368,14 @@ class ToolGateway:
             resource_version=(
                 str(payload["resource_version"]) if payload.get("resource_version") is not None else None
             ),
-            query=redactor.redact(context.arguments),
+            query=self._redaction_hooks.apply(
+                RedactionBoundary.AFTER_TOOL_CALL, context.arguments, context=redaction_ctx
+            ),
             observed_at=ensure_utc(observed),
             excerpt=content[:800],
             content=content,
             content_hash=sha256_text(content),
-            classification=redactor.classification,
+            classification=self._rule_hook.classification_for(spec.redaction),
             is_cached=is_cached,
             is_stale=is_stale,
             is_simulated=simulated,
@@ -383,8 +401,14 @@ class ToolGateway:
             actor_id=context.actor.actor_id,
             tool_name=spec.name,
             tool_version=spec.version,
-            arguments_digest=sha256_json(redactor.redact(context.arguments)),
-            redacted_arguments=redactor.redact(context.arguments),
+            arguments_digest=sha256_json(
+                self._redaction_hooks.apply(
+                    RedactionBoundary.AFTER_TOOL_CALL, context.arguments, context=redaction_ctx
+                )
+            ),
+            redacted_arguments=self._redaction_hooks.apply(
+                RedactionBoundary.AFTER_TOOL_CALL, context.arguments, context=redaction_ctx
+            ),
             status=status,
             cached=is_cached,
             degraded=degraded,

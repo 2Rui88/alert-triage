@@ -6,6 +6,7 @@ import hashlib
 import re
 from typing import Any
 
+from app.core.redaction_hooks import RedactionContext, RedactionHookPipeline
 from app.domain.enums import EvidenceClassification
 
 
@@ -53,4 +54,29 @@ class Redactor:
         return value
 
 
-__all__ = ["Redactor"]
+class RuleEngineRedactionHook:
+    """Rule-engine redaction hook backed by YAML redaction policies."""
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        self._config = config
+        self._cache: dict[str, Redactor] = {}
+
+    def for_policy(self, policy_name: str = "default") -> Redactor:
+        if policy_name not in self._cache:
+            self._cache[policy_name] = Redactor(self._config, policy_name=policy_name)
+        return self._cache[policy_name]
+
+    def classification_for(self, policy_name: str = "default") -> EvidenceClassification:
+        return self.for_policy(policy_name).classification
+
+    def apply(self, value: Any, *, context: RedactionContext, key: str = "") -> Any:
+        return self.for_policy(context.policy_name).redact(value, key=key)
+
+
+def build_default_redaction_pipeline(config: dict[str, Any]) -> RedactionHookPipeline:
+    pipeline = RedactionHookPipeline()
+    pipeline.register(RuleEngineRedactionHook(config))
+    return pipeline
+
+
+__all__ = ["Redactor", "RuleEngineRedactionHook", "build_default_redaction_pipeline"]
